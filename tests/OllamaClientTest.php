@@ -93,7 +93,7 @@ final class OllamaClientTest extends TestCase
             $this->assertTrue(Services::think($value), $value);
         }
         $this->assertNull(Services::think('auto'));
-        $this->assertSame('qwen3:8b', Services::DEFAULT_MODEL);
+        $this->assertSame('qwen3-8b-agent-32k', Services::DEFAULT_MODEL);
 
         $sent = [];
         $client = new OllamaClient('http://localhost:11434', 'qwen3:8b', static function (string $m, string $u, array $h, string $body) use (&$sent) {
@@ -103,6 +103,25 @@ final class OllamaClientTest extends TestCase
         }, think: Services::think(null));
         self::settle($client->chat([['role' => 'user', 'content' => 'hi']], null));
         $this->assertFalse($sent[0]['think']);
+    }
+
+    public function testTheDefaultModelIsBuiltFromItsModelfile(): void
+    {
+        $modelfile = (string) file_get_contents(dirname(__DIR__) . '/' . Services::MODELFILE);
+
+        $this->assertMatchesRegularExpression('/^FROM qwen3:8b$/m', $modelfile);
+        $this->assertMatchesRegularExpression('/^PARAMETER num_ctx 32768$/m', $modelfile, 'the same window as OLLAMA_NUM_CTX\'s default');
+        $this->assertStringContainsString('ollama create ' . Services::DEFAULT_MODEL . ' -f ' . Services::MODELFILE, $modelfile);
+    }
+
+    public function testAMissingDefaultModelSaysHowToCreateIt(): void
+    {
+        $logger = new \Psr\Log\NullLogger();
+        $missing = new OllamaClient('http://localhost:11434/v1', Services::DEFAULT_MODEL, static fn() => resolve(json_encode(['data' => [['id' => 'gemma3:27b']]])));
+        $other = new OllamaClient('http://localhost:11434/v1', 'llama3.1:8b', static fn() => resolve(json_encode(['data' => [['id' => 'gemma3:27b']]])));
+
+        $this->assertStringContainsString('ollama create qwen3-8b-agent-32k -f ollama/qwen3-8b-agent-32k.Modelfile', (string) self::settle(Services::checkOllama($missing, $logger)));
+        $this->assertStringContainsString('ollama pull <model>', (string) self::settle(Services::checkOllama($other, $logger)));
     }
 
     public function testAThinkingModelThatOnlyReasonedIsExplained(): void

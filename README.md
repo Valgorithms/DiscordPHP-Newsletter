@@ -108,9 +108,17 @@ php bot.php
    `DISCORD_TRACK_MEMBERS=1`), and invite it to every server you want covered (DiscordPHP, Valgorithms, …) with
    *View Channels*, *Read Message History* and *View Audit Log*, plus *Send Messages* in the newsletter channel. Set
    `DISCORD_GUILD_IDS` to limit tracking, and `DISCORD_IGNORE_CHANNEL_IDS` for staff or private channels.
-2. **Ollama.** `ollama pull qwen3:8b` (the default `OLLAMA_MODEL`, or any model) and point `OLLAMA_URL` at it. Anything
-   that follows instructions and writes Markdown well works. qwen3:8b is fast and needs about 10–11 GB of VRAM at the
-   default 32k context (lower `OLLAMA_NUM_CTX` on an 8 GB card). A bigger model such as `gemma3:27b` writes, and
+2. **Ollama.** The default `OLLAMA_MODEL` is `qwen3-8b-agent-32k`: qwen3:8b with a 32k context built in, set up like
+   DiscordPHP-NHA's `gemma4-agent-32k` so it works the same over the native API or the OpenAI-compatible `/v1` one
+   (which ignores `OLLAMA_NUM_CTX`). Create it once on the machine that runs Ollama, then point `OLLAMA_URL` at it:
+
+   ```
+   ollama pull qwen3:8b
+   ollama create qwen3-8b-agent-32k -f ollama/qwen3-8b-agent-32k.Modelfile
+   ```
+
+   Any other `ollama list` tag works too. qwen3:8b is fast and needs about 10–11 GB of VRAM at 32k (lower `num_ctx` in
+   the Modelfile and `OLLAMA_NUM_CTX` on an 8 GB card). A bigger model such as `gemma3:27b` writes, and
    fact-checks, better recaps if you have the memory for it. A thinking model's reasoning pass is off unless
    `OLLAMA_THINK=1`: it is slow and the newsletter does not need it. `OLLAMA_TIMEOUT` defaults to 5 minutes per call.
 3. **GitHub.** Set `GITHUB_USERNAME`. A read-only token is optional but raises the rate limit. Private-repo activity is
@@ -179,6 +187,7 @@ on a release, a manual run, or a push whose commit message contains "build docs"
 | `src/Newsletter/Bot/Scheduler.php` | Daily timer on the bot's event loop, with catch-up |
 | `src/Newsletter/Bot/Renderer.php` | Components V2 cards, trimmed to Discord's 4000-character limit |
 | `src/Newsletter/Llm/OllamaClient.php` | Async Ollama client (ported from DiscordPHP-NHA) |
+| `ollama/qwen3-8b-agent-32k.Modelfile` | Builds the default model: qwen3:8b with a 32k context built in |
 
 `composer unit` runs the tests without network, Discord or Ollama. Every HTTP and LLM call goes through an injectable
 transport.

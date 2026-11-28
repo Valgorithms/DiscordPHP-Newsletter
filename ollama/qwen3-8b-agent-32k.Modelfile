@@ -1,0 +1,13 @@
+# The newsletter's model: qwen3:8b with its context window built in, like
+# DiscordPHP-NHA's gemma4-agent-32k. Ollama's OpenAI-compatible endpoint
+# (an OLLAMA_URL ending in /v1) ignores the num_ctx the bot sends, so without
+# this a /v1 server runs the model with its small default context and cuts the
+# prompts short. On the machine that runs Ollama:
+#
+#   ollama pull qwen3:8b
+#   ollama create qwen3-8b-agent-32k -f ollama/qwen3-8b-agent-32k.Modelfile
+#
+# About 10–11 GB of VRAM at 32768 tokens. On an 8 GB card, lower num_ctx here
+# (8192 needs about 6 GB) and OLLAMA_NUM_CTX to match, then create it again.
+FROM qwen3:8b
+PARAMETER num_ctx 32768

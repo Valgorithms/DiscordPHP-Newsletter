@@ -36,8 +36,14 @@ final class Services
     /** How many published editions the writer is shown, unless NEWSLETTER_HISTORY says otherwise. */
     public const HISTORY = 5;
 
-    /** The model the newsletter is written with, unless OLLAMA_MODEL names another. */
-    public const DEFAULT_MODEL = 'qwen3:8b';
+    /**
+     * The model the newsletter is written with, unless OLLAMA_MODEL names another:
+     * qwen3:8b with a 32k context built in, made from {@see self::MODELFILE}.
+     */
+    public const DEFAULT_MODEL = 'qwen3-8b-agent-32k';
+
+    /** The Modelfile that builds {@see self::DEFAULT_MODEL}, relative to the project. */
+    public const MODELFILE = 'ollama/qwen3-8b-agent-32k.Modelfile';
 
     public static function timezone(): \DateTimeZone
     {
@@ -91,8 +97,11 @@ final class Services
 
                     return null;
                 }
+                $fix = $ollama->hasModel([self::DEFAULT_MODEL]) // the configured model is the default one
+                    ? 'On the Ollama machine run `ollama pull qwen3:8b` and `ollama create ' . self::DEFAULT_MODEL . ' -f ' . self::MODELFILE . '`, or fix OLLAMA_MODEL.'
+                    : 'Run `ollama pull <model>` or fix OLLAMA_MODEL.';
                 $problem = "Ollama is running, but the model in OLLAMA_MODEL is not installed ({$ollama->describe()}). "
-                    . 'Installed: ' . ($installed ? implode(', ', $installed) : 'none') . '. Run `ollama pull <model>` or fix OLLAMA_MODEL.';
+                    . 'Installed: ' . ($installed ? implode(', ', $installed) : 'none') . ". {$fix}";
                 $logger->error($problem);
 
                 return $problem;
