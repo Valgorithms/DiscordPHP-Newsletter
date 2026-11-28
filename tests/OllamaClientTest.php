@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use Newsletter\Llm\OllamaClient;
+use Newsletter\Services;
 use React\Promise\PromiseInterface;
 
 use function React\Promise\reject;
@@ -67,6 +68,41 @@ final class OllamaClientTest extends TestCase
             $this->assertStringStartsWith('Could not reach Ollama at http://localhost:11434: nothing is listening there', $e->getMessage());
             $this->assertStringContainsString('OLLAMA_URL', $e->getMessage());
         }
+    }
+
+    public function testInlineReasoningIsLeftOutOfTheReply(): void
+    {
+        $reply = "<think>\nThe headline should be…\n# Not the headline\n</think>\n\n# Polls land\nToday I merged polls.";
+        $client = self::client(static fn() => resolve(json_encode(['message' => ['role' => 'assistant', 'content' => $reply]])));
+
+        $this->assertSame("# Polls land\nToday I merged polls.", self::settle($client->chat([['role' => 'user', 'content' => 'hi']], null)));
+        $this->assertSame('no reasoning here <think>', OllamaClient::withoutThinking('no reasoning here <think>'));
+        $this->assertSame('', OllamaClient::withoutThinking('<think>cut off mid-thought'));
+
+        $cutOff = self::client(static fn() => resolve(json_encode(['message' => ['role' => 'assistant', 'content' => '<think>cut off']])));
+        $this->expectExceptionMessage('the model returned an empty reply');
+        self::settle($cutOff->chat([['role' => 'user', 'content' => 'hi']], null));
+    }
+
+    public function testThinkingIsOffUnlessAskedFor(): void
+    {
+        foreach ([null, '', '0', 'false', 'off', 'no', 'nonsense'] as $value) {
+            $this->assertFalse(Services::think($value), var_export($value, true));
+        }
+        foreach (['1', 'true', 'ON', ' yes '] as $value) {
+            $this->assertTrue(Services::think($value), $value);
+        }
+        $this->assertNull(Services::think('auto'));
+        $this->assertSame('qwen3:8b', Services::DEFAULT_MODEL);
+
+        $sent = [];
+        $client = new OllamaClient('http://localhost:11434', 'qwen3:8b', static function (string $m, string $u, array $h, string $body) use (&$sent) {
+            $sent[] = json_decode($body, true);
+
+            return resolve(json_encode(['message' => ['content' => 'ok']]));
+        }, think: Services::think(null));
+        self::settle($client->chat([['role' => 'user', 'content' => 'hi']], null));
+        $this->assertFalse($sent[0]['think']);
     }
 
     public function testAThinkingModelThatOnlyReasonedIsExplained(): void

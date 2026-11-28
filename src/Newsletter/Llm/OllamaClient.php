@@ -48,14 +48,14 @@ final class OllamaClient
     /**
      * @param string             $baseUrl   `http://host:11434` for Ollama-native, or `http://host:11434/v1`
      *                                      for the OpenAI-compatible endpoint (as in OpenCode's config).
-     * @param string             $model     Model tag, e.g. `gemma3:27b` or a custom `ollama create` name.
+     * @param string             $model     Model tag, e.g. `qwen3:8b` or a custom `ollama create` name.
      * @param callable|null      $transport `fn(string $method, string $url, array $headers, string $body): PromiseInterface<string>`
      *                                      resolving with the raw response body. Defaults to a {@see Browser}.
      * @param float              $timeout   Per-request timeout in seconds (LLM replies are slow).
      * @param int                $numCtx    Context window to request, in tokens (Ollama-native mode only).
      * @param LoopInterface|null $loop      Only used to build the default transport.
      * @param bool|null          $think     `false` disables a thinking model's reasoning pass (faster);
-     *                                      `null` (default) leaves it unset (Ollama-native mode only).
+     *                                      `null` (default) leaves it to the model.
      */
     public function __construct(
         private readonly string $baseUrl,
@@ -106,6 +106,10 @@ final class OllamaClient
                     ? ($decoded['choices'][0]['message']['content'] ?? null)
                     : ($decoded['message']['content'] ?? null);
 
+                if (is_string($content)) {
+                    // Some Ollama builds and models (qwen3, deepseek-r1) put the reasoning inline.
+                    $content = self::withoutThinking($content);
+                }
                 if (! is_string($content) || trim($content) === '') {
                     $reasoning = $openai
                         ? ($decoded['choices'][0]['message']['reasoning'] ?? $decoded['choices'][0]['message']['reasoning_content'] ?? null)
@@ -181,6 +185,20 @@ final class OllamaClient
      *
      * @return array{0: string, 1: array<string, mixed>}
      */
+    /**
+     * `$content` without a leading `<think>…</think>` reasoning block. An
+     * unterminated one (the reply was cut off mid-thought) leaves nothing.
+     */
+    public static function withoutThinking(string $content): string
+    {
+        if (! preg_match('/^\s*<think>/i', $content)) {
+            return $content;
+        }
+        $end = stripos($content, '</think>');
+
+        return $end === false ? '' : ltrim(substr($content, $end + strlen('</think>')));
+    }
+
     private function ollamaRequest(array $messages, string|array|null $format, float $temperature): array
     {
         $body = [

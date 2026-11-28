@@ -108,8 +108,11 @@ php bot.php
    `DISCORD_TRACK_MEMBERS=1`), and invite it to every server you want covered (DiscordPHP, Valgorithms, …) with
    *View Channels*, *Read Message History* and *View Audit Log*, plus *Send Messages* in the newsletter channel. Set
    `DISCORD_GUILD_IDS` to limit tracking, and `DISCORD_IGNORE_CHANNEL_IDS` for staff or private channels.
-2. **Ollama.** `ollama pull gemma3:27b` (or any model) and point `OLLAMA_URL` at it. Anything that follows instructions
-   and emits JSON well works. Bigger models write better recaps, and `OLLAMA_TIMEOUT` defaults to 5 minutes per call.
+2. **Ollama.** `ollama pull qwen3:8b` (the default `OLLAMA_MODEL`, or any model) and point `OLLAMA_URL` at it. Anything
+   that follows instructions and writes Markdown well works. qwen3:8b is fast and needs about 10–11 GB of VRAM at the
+   default 32k context (lower `OLLAMA_NUM_CTX` on an 8 GB card). A bigger model such as `gemma3:27b` writes, and
+   fact-checks, better recaps if you have the memory for it. A thinking model's reasoning pass is off unless
+   `OLLAMA_THINK=1`: it is slow and the newsletter does not need it. `OLLAMA_TIMEOUT` defaults to 5 minutes per call.
 3. **GitHub.** Set `GITHUB_USERNAME`. A read-only token is optional but raises the rate limit. Private-repo activity is
    excluded unless `GITHUB_INCLUDE_PRIVATE=1`.
 4. **Steam.** Get a Web API key and your 64-bit SteamID. Your profile's *Game details* must be public. Steam only reports

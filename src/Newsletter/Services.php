@@ -36,10 +36,14 @@ final class Services
     /** How many published editions the writer is shown, unless NEWSLETTER_HISTORY says otherwise. */
     public const HISTORY = 5;
 
+    /** The model the newsletter is written with, unless OLLAMA_MODEL names another. */
+    public const DEFAULT_MODEL = 'qwen3:8b';
+
     public static function timezone(): \DateTimeZone
     {
         return new \DateTimeZone(Env::string('NEWSLETTER_TIMEZONE') ?? date_default_timezone_get());
     }
+
 
     /** @throws \RuntimeException When OLLAMA_URL is not set. */
     public static function ollama(LoopInterface $loop): OllamaClient
@@ -48,15 +52,28 @@ final class Services
 
         return new OllamaClient(
             $url,
-            Env::string('OLLAMA_MODEL') ?? 'gemma3:27b',
+            Env::string('OLLAMA_MODEL') ?? self::DEFAULT_MODEL,
             null,
             Env::float('OLLAMA_TIMEOUT', 300),
             Env::int('OLLAMA_NUM_CTX', 32768),
             $loop,
-            match (getenv('OLLAMA_THINK')) {
-                '1', 'true' => true, '0', 'false' => false, default => null
-            },
+            self::think(Env::string('OLLAMA_THINK')),
         );
+    }
+
+    /**
+     * Whether a thinking model (qwen3 among them) runs its reasoning pass, from
+     * OLLAMA_THINK. Off unless asked for: it makes every call several times
+     * slower, can leave the answer empty, and the newsletter does not need it.
+     * `auto` leaves it to the model's own default.
+     */
+    public static function think(?string $value): ?bool
+    {
+        return match (strtolower(trim((string) $value))) {
+            '1', 'true', 'on', 'yes' => true,
+            'auto', 'default' => null,
+            default => false,
+        };
     }
 
     /**
