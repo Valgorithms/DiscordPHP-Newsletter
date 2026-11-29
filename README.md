@@ -109,7 +109,7 @@ php bot.php
    *View Channels*, *Read Message History* and *View Audit Log*, plus *Send Messages* in the newsletter channel. Set
    `DISCORD_GUILD_IDS` to limit tracking, and `DISCORD_IGNORE_CHANNEL_IDS` for staff or private channels.
 2. **Ollama.** The newsletter uses the model Civ13's Player Help already runs: `civ13-help-qwen3-8b` on the X16's
-   Ollama (`OLLAMA_URL=http://X16:11434`, or the X16's address). It asks for it the way Player Help does, over Ollama's
+   Ollama (point `OLLAMA_URL` at it). It asks for it the way Player Help does, over Ollama's
    native API with `num_ctx` 16384, thinking off and `keep_alive` 30m, so the two share one loaded model instead of
    reloading it whenever they take turns. Keep `OLLAMA_URL` a bare origin: the OpenAI-compatible `/v1` API ignores
    those settings. Any other `ollama list` tag works too; a bigger model such as `gemma3:27b` writes, and fact-checks,

@@ -108,7 +108,7 @@ final class OllamaClientTest extends TestCase
     public function testAsksForTheSharedModelTheWayPlayerHelpDoes(): void
     {
         $sent = [];
-        $client = new OllamaClient('http://X16:11434', Services::DEFAULT_MODEL, static function (string $m, string $u, array $h, string $body) use (&$sent) {
+        $client = new OllamaClient('http://localhost:11434', Services::DEFAULT_MODEL, static function (string $m, string $u, array $h, string $body) use (&$sent) {
             $sent[] = json_decode($body, true);
 
             return resolve(json_encode(['message' => ['content' => 'ok']]));
