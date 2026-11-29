@@ -15,6 +15,7 @@ namespace Newsletter\Llm;
 
 use Psr\Http\Message\ResponseInterface;
 use React\EventLoop\LoopInterface;
+use Newsletter\Http\Dns;
 use React\Http\Browser;
 use React\Promise\PromiseInterface;
 
@@ -255,7 +256,7 @@ final class OllamaClient
     private static function browserTransport(float $timeout, ?LoopInterface $loop): callable
     {
         // Keep error responses so the server's `{"error": ...}` body is readable.
-        $browser = (new Browser($loop))
+        $browser = (new Browser(Dns::connector($loop), $loop))
             ->withTimeout($timeout)
             ->withRejectErrorResponse(false);
 

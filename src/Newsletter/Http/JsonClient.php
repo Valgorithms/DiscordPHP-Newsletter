@@ -134,7 +134,7 @@ final class JsonClient
     private static function browserTransport(float $timeout, ?LoopInterface $loop): callable
     {
         // Keep error responses so the API's error body is readable.
-        $browser = (new Browser($loop))
+        $browser = (new Browser(Dns::connector($loop), $loop))
             ->withTimeout($timeout)
             ->withRejectErrorResponse(false);
 
