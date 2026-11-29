@@ -56,6 +56,8 @@ final class OllamaClient
      * @param LoopInterface|null $loop      Only used to build the default transport.
      * @param bool|null          $think     `false` disables a thinking model's reasoning pass (faster);
      *                                      `null` (default) leaves it to the model.
+     * @param string|null        $keepAlive How long Ollama keeps the model loaded after a reply, e.g. `30m`
+     *                                      or `-1`; `null` leaves Ollama's default (Ollama-native mode only).
      */
     public function __construct(
         private readonly string $baseUrl,
@@ -65,6 +67,7 @@ final class OllamaClient
         private readonly int $numCtx = 32768,
         ?LoopInterface $loop = null,
         private readonly ?bool $think = null,
+        private readonly ?string $keepAlive = null,
     ) {
         $this->openai = (bool) preg_match('#/v\d+/?$#', $this->baseUrl);
         $this->transport = $transport ?? self::browserTransport($this->timeout, $loop);
@@ -210,6 +213,9 @@ final class OllamaClient
         ];
         if ($this->think !== null) {
             $body['think'] = $this->think;
+        }
+        if ($this->keepAlive !== null) {
+            $body['keep_alive'] = $this->keepAlive;
         }
 
         return [rtrim($this->baseUrl, '/') . '/api/chat', $body];

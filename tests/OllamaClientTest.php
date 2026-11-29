@@ -93,7 +93,7 @@ final class OllamaClientTest extends TestCase
             $this->assertTrue(Services::think($value), $value);
         }
         $this->assertNull(Services::think('auto'));
-        $this->assertSame('qwen3-8b-agent-32k', Services::DEFAULT_MODEL);
+        $this->assertSame('civ13-help-qwen3-8b', Services::DEFAULT_MODEL);
 
         $sent = [];
         $client = new OllamaClient('http://localhost:11434', 'qwen3:8b', static function (string $m, string $u, array $h, string $body) use (&$sent) {
@@ -105,22 +105,31 @@ final class OllamaClientTest extends TestCase
         $this->assertFalse($sent[0]['think']);
     }
 
-    public function testTheDefaultModelIsBuiltFromItsModelfile(): void
+    public function testAsksForTheSharedModelTheWayPlayerHelpDoes(): void
     {
-        $modelfile = (string) file_get_contents(dirname(__DIR__) . '/' . Services::MODELFILE);
+        $sent = [];
+        $client = new OllamaClient('http://X16:11434', Services::DEFAULT_MODEL, static function (string $m, string $u, array $h, string $body) use (&$sent) {
+            $sent[] = json_decode($body, true);
 
-        $this->assertMatchesRegularExpression('/^FROM qwen3:8b$/m', $modelfile);
-        $this->assertMatchesRegularExpression('/^PARAMETER num_ctx 32768$/m', $modelfile, 'the same window as OLLAMA_NUM_CTX\'s default');
-        $this->assertStringContainsString('ollama create ' . Services::DEFAULT_MODEL . ' -f ' . Services::MODELFILE, $modelfile);
+            return resolve(json_encode(['message' => ['content' => 'ok']]));
+        }, numCtx: Services::NUM_CTX, think: Services::think(null), keepAlive: Services::KEEP_ALIVE);
+        self::settle($client->chat([['role' => 'user', 'content' => 'hi']], null));
+
+        // Civ13's Player Help config: civ13-help-qwen3-8b, num_ctx 16384, think false, keep_alive 30m.
+        $this->assertSame('civ13-help-qwen3-8b', $sent[0]['model']);
+        $this->assertSame(16384, $sent[0]['options']['num_ctx']);
+        $this->assertFalse($sent[0]['think']);
+        $this->assertSame('30m', $sent[0]['keep_alive']);
+        $this->assertTrue($client->hasModel(['civ13-help-qwen3-8b:latest']), 'Ollama lists it with its :latest tag');
     }
 
-    public function testAMissingDefaultModelSaysHowToCreateIt(): void
+    public function testAMissingDefaultModelSaysWhereItLives(): void
     {
         $logger = new \Psr\Log\NullLogger();
-        $missing = new OllamaClient('http://localhost:11434/v1', Services::DEFAULT_MODEL, static fn() => resolve(json_encode(['data' => [['id' => 'gemma3:27b']]])));
-        $other = new OllamaClient('http://localhost:11434/v1', 'llama3.1:8b', static fn() => resolve(json_encode(['data' => [['id' => 'gemma3:27b']]])));
+        $missing = new OllamaClient('http://localhost:11434', Services::DEFAULT_MODEL, static fn() => resolve(json_encode(['models' => [['name' => 'gemma3:27b']]])));
+        $other = new OllamaClient('http://localhost:11434', 'llama3.1:8b', static fn() => resolve(json_encode(['models' => [['name' => 'gemma3:27b']]])));
 
-        $this->assertStringContainsString('ollama create qwen3-8b-agent-32k -f ollama/qwen3-8b-agent-32k.Modelfile', (string) self::settle(Services::checkOllama($missing, $logger)));
+        $this->assertStringContainsString('the Ollama on the X16', (string) self::settle(Services::checkOllama($missing, $logger)));
         $this->assertStringContainsString('ollama pull <model>', (string) self::settle(Services::checkOllama($other, $logger)));
     }
 

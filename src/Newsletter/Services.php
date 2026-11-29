@@ -38,18 +38,23 @@ final class Services
 
     /**
      * The model the newsletter is written with, unless OLLAMA_MODEL names another:
-     * qwen3:8b with a 32k context built in, made from {@see self::MODELFILE}.
+     * the qwen3 8B model Civ13's Player Help already runs on the X16's Ollama.
      */
-    public const DEFAULT_MODEL = 'qwen3-8b-agent-32k';
+    public const DEFAULT_MODEL = 'civ13-help-qwen3-8b';
 
-    /** The Modelfile that builds {@see self::DEFAULT_MODEL}, relative to the project. */
-    public const MODELFILE = 'ollama/qwen3-8b-agent-32k.Modelfile';
+    /**
+     * Context window and keep-alive, unless OLLAMA_NUM_CTX / OLLAMA_KEEP_ALIVE say
+     * otherwise: Player Help's own, so the shared model is not reloaded every time
+     * the two take turns (Ollama reloads a model asked for with another num_ctx).
+     */
+    public const NUM_CTX = 16384;
+
+    public const KEEP_ALIVE = '30m';
 
     public static function timezone(): \DateTimeZone
     {
         return new \DateTimeZone(Env::string('NEWSLETTER_TIMEZONE') ?? date_default_timezone_get());
     }
-
 
     /** @throws \RuntimeException When OLLAMA_URL is not set. */
     public static function ollama(LoopInterface $loop): OllamaClient
@@ -61,9 +66,10 @@ final class Services
             Env::string('OLLAMA_MODEL') ?? self::DEFAULT_MODEL,
             null,
             Env::float('OLLAMA_TIMEOUT', 300),
-            Env::int('OLLAMA_NUM_CTX', 32768),
+            Env::int('OLLAMA_NUM_CTX', self::NUM_CTX),
             $loop,
             self::think(Env::string('OLLAMA_THINK')),
+            Env::string('OLLAMA_KEEP_ALIVE') ?? self::KEEP_ALIVE,
         );
     }
 
@@ -98,7 +104,7 @@ final class Services
                     return null;
                 }
                 $fix = $ollama->hasModel([self::DEFAULT_MODEL]) // the configured model is the default one
-                    ? 'On the Ollama machine run `ollama pull qwen3:8b` and `ollama create ' . self::DEFAULT_MODEL . ' -f ' . self::MODELFILE . '`, or fix OLLAMA_MODEL.'
+                    ? 'It is the model Civ13\'s Player Help uses: point OLLAMA_URL at the Ollama on the X16, or fix OLLAMA_MODEL.'
                     : 'Run `ollama pull <model>` or fix OLLAMA_MODEL.';
                 $problem = "Ollama is running, but the model in OLLAMA_MODEL is not installed ({$ollama->describe()}). "
                     . 'Installed: ' . ($installed ? implode(', ', $installed) : 'none') . ". {$fix}";
