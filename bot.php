@@ -22,6 +22,7 @@ use Newsletter\Bot\ActivityRecorder;
 use Newsletter\Bot\ApprovalFlow;
 use Newsletter\Bot\Scheduler;
 use Newsletter\Env;
+use Newsletter\Http\Dns;
 use Newsletter\Pipeline;
 use Newsletter\ReplyInterpreter;
 use Newsletter\Services;
@@ -91,6 +92,8 @@ $discord = new Discord([
     'intents' => $intents,
     'loadAllMembers' => false,
     'disableVoiceClient' => true,
+    // One nameserver lookup for the whole bot, instead of one per connector (wmic on Windows).
+    ...Dns::discordOptions(),
 ]);
 
 set_rejection_handler(static fn(Throwable $e) => $logger->warning("Unhandled rejection: {$e->getMessage()} [{$e->getFile()}:{$e->getLine()}]"));
