@@ -127,7 +127,7 @@ final class Services
             Env::string('NEWSLETTER_AUTHOR') ?? 'Valithor',
             Env::string('NEWSLETTER_VOICE') ?? 'first',
             Env::string('NEWSLETTER_STYLE') ?? '',
-            Env::int('NEWSLETTER_WORDS', 300),
+            Env::int('NEWSLETTER_WORDS', 600),
             Env::flag('NEWSLETTER_FACT_CHECK'),
             $logger,
         );

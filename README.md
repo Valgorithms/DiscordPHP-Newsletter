@@ -59,6 +59,11 @@ native `/api/chat` for a bare origin, OpenAI-compatible `/v1/chat/completions` f
 - **Catch-up.** If the bot was offline at the scheduled time, it drafts the missed edition on startup. Each window starts
   where the previous one ended.
 
+**Long editions.** A newsletter longer than one Discord message (about 3,900 characters) is posted as several messages,
+"Part 1 of 3" and so on, split between sections or paragraphs instead of being cut short. The approval DM shows every
+part as it will be posted, with the buttons under the last one. Each posted part is logged and saved with the edition,
+and the DM links every part. If posting stops partway, approving again posts only the missing parts.
+
 **Announcement channels.** If the newsletter channel is an announcement channel, the bot also publishes each
 approved newsletter to the servers that follow it, straight after posting. The bot only needs *Send Messages* there
 for its own posts. If that fails, the DM says why, and `!publish` retries it along with the websites.
@@ -116,7 +121,10 @@ php bot.php
    better recaps if you have the memory for it. A thinking model's reasoning pass is off unless `OLLAMA_THINK=1`: it is
    slow and the newsletter does not need it. `OLLAMA_TIMEOUT` defaults to 5 minutes per call.
 3. **GitHub.** Set `GITHUB_USERNAME`. A read-only token is optional but raises the rate limit. Private-repo activity is
-   excluded unless `GITHUB_INCLUDE_PRIVATE=1`.
+   excluded unless `GITHUB_INCLUDE_PRIVATE=1`. So the newsletter can explain what a change does rather than repeat its
+   title, the bot also reads up to 10 of the day's pull requests: description (an SS13-style `:cl:` changelog first),
+   labels, author, size and touched folders, commit messages and the issues it says it fixes. That is up to 40 more
+   requests per edition, so set a token if you work on many pull requests a day.
 4. **Steam.** Get a Web API key and your 64-bit SteamID. Your profile's *Game details* must be public. Steam only reports
    lifetime playtime, so daily playtime is the difference between hourly snapshots. The first day after install only
    counts from the first snapshot.
@@ -179,7 +187,7 @@ on a release, a manual run, or a push whose commit message contains "build docs"
 | `src/Newsletter/Bot/ApprovalFlow.php` | DMs, buttons, the edit modal, DM replies and commands, and posting |
 | `src/Newsletter/Bot/ActivityRecorder.php` | Gateway listeners that record the day, plus audit-log lookups |
 | `src/Newsletter/Bot/Scheduler.php` | Daily timer on the bot's event loop, with catch-up |
-| `src/Newsletter/Bot/Renderer.php` | Components V2 cards, trimmed to Discord's 4000-character limit |
+| `src/Newsletter/Bot/Renderer.php` | Components V2 cards, split into numbered parts to fit Discord's 4000-character limit |
 | `src/Newsletter/Llm/OllamaClient.php` | Async Ollama client (ported from DiscordPHP-NHA) |
 
 `composer unit` runs the tests without network, Discord or Ollama. Every HTTP and LLM call goes through an injectable

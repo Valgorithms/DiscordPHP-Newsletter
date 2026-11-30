@@ -63,6 +63,69 @@ final class BotTest extends TestCase
         $this->assertStringContainsString('also publishes it to discord-php/DiscordPHP.org, valzargaming/valgorithms.com', $json);
     }
 
+    public function testAShortNewsletterIsOneMessage(): void
+    {
+        $draft = new Draft('Headline', 'Intro', [['title' => 'T', 'body' => 'B']], 'Bye');
+        $parts = Renderer::parts($draft, '-# Daily recap · Sunday');
+
+        $this->assertSame([["# Headline\nIntro", "## T\nB", "Bye\n-# Daily recap · Sunday"]], $parts);
+    }
+
+    public function testALongNewsletterIsSplitIntoNumberedPartsInsteadOfTrimmed(): void
+    {
+        $sections = [];
+        foreach (['Civ13', 'DiscordPHP', 'Bridge', 'Steam'] as $name) {
+            $sections[] = ['title' => $name, 'body' => implode("\n\n", array_fill(0, 4, str_repeat("{$name} news. ", 40)))];
+        }
+        $draft = new Draft('Big week', 'Lots happened.', $sections, 'See you soon');
+
+        $parts = Renderer::parts($draft, '-# Daily recap · Sunday');
+        $text = implode("\n", array_merge(...$parts));
+
+        $this->assertGreaterThan(1, count($parts));
+        foreach ($parts as $i => $blocks) {
+            $this->assertLessThanOrEqual(Renderer::TEXT_BUDGET, array_sum(array_map('mb_strlen', $blocks)));
+            $this->assertStringEndsWith('Part ' . ($i + 1) . ' of ' . count($parts), end($blocks));
+        }
+        $this->assertStringStartsWith('# Big week', $parts[0][0]);
+        $this->assertStringStartsWith('See you soon', end($parts[count($parts) - 1]));
+        $this->assertStringNotContainsString('…', $text, 'nothing is trimmed when it fits in the parts');
+        foreach ($sections as $section) {
+            $this->assertSame(4, substr_count($text, str_repeat("{$section['title']} news. ", 40)));
+        }
+    }
+
+    public function testAnOverlongSectionIsCutAtParagraphsAndTheTotalIsCapped(): void
+    {
+        $draft = new Draft('H', '', [['title' => 'Huge', 'body' => implode("\n\n", array_fill(0, 60, str_repeat('x', 900)))]], '');
+
+        $parts = Renderer::parts($draft, '-# footer');
+
+        $this->assertCount(Renderer::MAX_PARTS, $parts);
+        foreach ($parts as $blocks) {
+            $this->assertLessThanOrEqual(Renderer::TEXT_BUDGET, array_sum(array_map('mb_strlen', $blocks)));
+        }
+        $this->assertStringEndsWith('…', $parts[Renderer::MAX_PARTS - 1][count($parts[Renderer::MAX_PARTS - 1]) - 2]);
+    }
+
+    public function testAMultiPartApprovalShowsEveryPartWithTheButtonsUnderTheLast(): void
+    {
+        $window = new Window(new \DateTimeImmutable('2026-09-27T00:00:00Z'), new \DateTimeImmutable('2026-09-27T23:30:00Z'));
+        $sections = array_map(static fn(int $i) => ['title' => "Section {$i}", 'body' => str_repeat("Words {$i}. ", 250)], range(1, 3));
+        $edition = ['key' => '2026-09-27', 'revision' => 1, 'history' => [], 'reports' => [],
+            'draft' => ['headline' => 'H', 'intro' => 'I', 'sections' => $sections, 'signoff' => 'Bye']];
+
+        $messages = Renderer::approval($edition, $window);
+        $json = array_map(static fn($m) => json_encode($m, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $messages);
+
+        $this->assertGreaterThan(1, count($messages));
+        $this->assertStringContainsString('posted in ', $json[0]);
+        foreach ($json as $i => $message) {
+            $this->assertSame($i === count($json) - 1, str_contains($message, 'newsletter:approve:2026-09-27:1'));
+        }
+        $this->assertCount(count(Renderer::newsletter(Draft::fromArray($edition['draft']), $window)), array_filter($json, static fn($m) => str_contains($m, 'Daily recap')));
+    }
+
     public function testNextAndPreviousRunRespectTheTimeZone(): void
     {
         $tz = new \DateTimeZone('America/New_York');

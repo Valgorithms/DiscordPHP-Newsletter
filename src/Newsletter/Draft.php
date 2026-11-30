@@ -27,7 +27,7 @@ final class Draft
 {
     public const MAX_SECTIONS = 8;
     public const MAX_HEADLINE = 120;
-    public const MAX_SECTION_BODY = 1500;
+    public const MAX_SECTION_BODY = 3000;
 
     /**
      * @param list<array{title: string, body: string}> $sections

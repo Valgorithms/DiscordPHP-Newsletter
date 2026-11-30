@@ -289,4 +289,25 @@ final class WriterTest extends TestCase
         $this->assertStringContainsString('Describe open work as intended behavior', $system);
         $this->assertStringContainsString('A previously introduced project is not a new announcement', $this->prompts[0]);
     }
+
+    public function testNotesSeeTheChangeDetailsAndTheNewsletterExplainsImpact(): void
+    {
+        $reports = [new SourceReport(
+            'github',
+            'GitHub activity',
+            ['[Civ13/Civ13] merged pull request #5 "Seasonal crops"'],
+            details: ["Civ13/Civ13#5 \"Seasonal crops\" (the owner merged it)\n  Description: Crops now wilt in winter unless they are in a greenhouse."]
+        )];
+        $writer = new Writer($this->fakeLlm(['notes', self::DRAFT, self::DRAFT]), 'Valithor');
+
+        self::settle($writer->write($this->window(), $reports));
+
+        $this->assertStringContainsString('Crops now wilt in winter', $this->prompts[0]);
+        $this->assertStringContainsString('who notices it', $this->prompts[0]);
+        $this->assertStringContainsString('Crops now wilt in winter', $this->prompts[2], 'the fact-checker sees the same details');
+        $system = $this->llmMessages[1][0]['content'];
+        $this->assertStringContainsString('real newsletter', $system);
+        $this->assertStringContainsString('Never just reword a title', $system);
+        $this->assertStringContainsString('at most 6 sections', $this->prompts[1]);
+    }
 }
