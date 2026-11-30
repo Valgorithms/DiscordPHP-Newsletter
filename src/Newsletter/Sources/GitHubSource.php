@@ -29,6 +29,12 @@ use function React\Promise\resolve;
  * Private-repository activity is dropped unless `$includePrivate` is set, so a
  * token with private scope cannot leak private repo names into a public post.
  *
+ * Titles alone say little about what a change does, so the report also carries
+ * change details ({@see changeDetails()}): for the window's pull requests, the
+ * description (its changelog first), labels, author, the files it touches,
+ * its commit messages and the issues it closes; and for pushed commits, the
+ * body of their messages.
+ *
  * The newsletter's own traces are not the owner's work, so they are left out:
  *  - the commits {@see SitePublisher} makes to publish an edition, and pushes
  *    to a publish target's branch whose commits are unknown;
@@ -40,6 +46,9 @@ use function React\Promise\resolve;
  * @link https://docs.github.com/en/rest/activity/events#list-events-for-the-authenticated-user
  * @link https://docs.github.com/en/rest/search/search#search-commits
  * @link https://docs.github.com/en/rest/commits/commits#get-a-commit
+ * @link https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request
+ * @link https://docs.github.com/en/rest/pulls/pulls#list-commits-on-a-pull-request
+ * @link https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files
  *
  * @since 1.0.0
  */
@@ -55,6 +64,18 @@ final class GitHubSource implements Source
 
     /** Cap on the commit lookups {@see functionalCommits()} makes for one window. */
     private const MAX_SELF_LOOKUPS = 20;
+
+    /** Cap on the pull requests {@see changeDetails()} describes for one window. */
+    private const MAX_DETAILED_PULLS = 10;
+
+    /** Cap on the requests {@see changeDetails()} makes for one window. */
+    private const MAX_DETAIL_REQUESTS = 40;
+
+    /** Cap on the issues one pull request's details quote. */
+    private const MAX_LINKED_ISSUES = 2;
+
+    /** Cap on the commit-message details {@see report()} keeps for one window. */
+    private const MAX_COMMIT_DETAILS = 10;
 
     /** A push that created its branch has no "before" commit to compare with. */
     private const NULL_SHA = '0000000000000000000000000000000000000000';
@@ -102,12 +123,13 @@ final class GitHubSource implements Source
                 [$events, $commits] = $results;
 
                 return $this->functionalCommits($window, $events, $commits)
-                    ->then(static fn(array $functional): array => [$events, $commits, $functional]);
+                    ->then(fn(array $functional): PromiseInterface => $this->changeDetails($window, $events)
+                        ->then(static fn(array $details): array => [$events, $commits, $functional, $details]));
             })
             ->then(function (array $results) use ($window, &$errors): SourceReport {
-                [$events, $commits, $functional] = $results;
+                [$events, $commits, $functional, $details] = $results;
 
-                return $this->report($window, $events, $commits, $errors, $functional);
+                return $this->report($window, $events, $commits, $errors, $functional, $details);
             });
     }
 
@@ -120,10 +142,12 @@ final class GitHubSource implements Source
      * @param list<string>               $errors
      * @param array<string, true>        $functional Commits of `$selfRepo` that change what the bot does,
      *                                               by sha ({@see functionalCommits()}); its others are left out.
+     * @param list<string>               $details    Pull request details from {@see changeDetails()}.
      */
-    public function report(Window $window, array $events, array $commits, array $errors = [], array $functional = []): SourceReport
+    public function report(Window $window, array $events, array $commits, array $errors = [], array $functional = [], array $details = []): SourceReport
     {
         $highlights = [];
+        $commitDetails = [];
         $stats = ['commits' => 0, 'pull_requests_opened' => 0, 'pull_requests_merged' => 0, 'issues_opened' => 0, 'issues_closed' => 0, 'reviews' => 0, 'comments' => 0];
         $repos = [];
         $seenShas = [];
@@ -165,6 +189,7 @@ final class GitHubSource implements Source
                         }
                         if (($commit['distinct'] ?? true) && isset($commit['message'])) {
                             $pushed[] = self::firstLine($message);
+                            $this->commitDetail($commitDetails, $repo, $sha, $message);
                         }
                     }
                     $count = $dropped > 0 ? count($pushed) : (int) ($payload['distinct_size'] ?? $payload['size'] ?? count($pushed));
@@ -278,6 +303,7 @@ final class GitHubSource implements Source
                 continue;
             }
             $extra[$repo][] = self::firstLine($message) . ' (' . substr($sha, 0, 7) . ')';
+            $this->commitDetail($commitDetails, $repo, $sha, $message);
             $repos[$repo] = true;
         }
         foreach ($extra as $repo => $messages) {
@@ -289,7 +315,254 @@ final class GitHubSource implements Source
 
         $stats = ['repositories' => count($repos)] + array_filter($stats);
 
-        return new SourceReport('github', "GitHub activity (@{$this->username})", $highlights, $stats, $errors);
+        $details = array_merge($details, array_slice($commitDetails, 0, self::MAX_COMMIT_DETAILS));
+
+        return new SourceReport('github', "GitHub activity (@{$this->username})", $highlights, $stats, $errors, false, $details);
+    }
+
+    /**
+     * Adds a detail for a commit whose message explains more than its first
+     * line does; routine commits and one-line messages add nothing.
+     *
+     * @param list<string> $details
+     */
+    private function commitDetail(array &$details, string $repo, string $sha, string $message): void
+    {
+        $parts = explode("\n", str_replace("\r\n", "\n", trim($message)), 2);
+        $body = self::cleanText($parts[1] ?? '');
+        if ($body === '' || self::isRoutine($message) || count($details) >= self::MAX_COMMIT_DETAILS) {
+            return;
+        }
+        $details[] = "{$this->label($repo)} commit " . substr($sha, 0, 7) . ' "' . self::firstLine($message) . '": ' . self::clip($body, 400);
+    }
+
+    /**
+     * Looks up what the window's pull requests are about, so the writer can
+     * explain them rather than restate their titles: description, labels,
+     * author, size and touched areas, commit messages, and the issues it
+     * closes. Merged pull requests come first, then opened, closed and reviewed
+     * ones; requests are capped, and a lookup that fails just leaves its part out.
+     *
+     * The status in a detail is what the owner did inside the window (from the
+     * event), never the pull request's current state, which may be later news.
+     *
+     * @param list<array<string, mixed>> $events Raw (enriched) events.
+     *
+     * @return PromiseInterface<list<string>> One block per pull request.
+     */
+    public function changeDetails(Window $window, array $events): PromiseInterface
+    {
+        $rank = ['merged' => 0, 'opened' => 1, 'reopened' => 1, 'closed' => 2, 'reviewed' => 3];
+        $pulls = []; // "repo#number" => [repo, number, action]
+        foreach ($events as $event) {
+            $type = (string) ($event['type'] ?? '');
+            $repo = (string) ($event['repo']['name'] ?? '');
+            if (! in_array($type, ['PullRequestEvent', 'PullRequestReviewEvent'], true) || $repo === '' || $this->isSelf($repo)
+                || ! $this->keep($window, $event['created_at'] ?? null, (bool) ($event['public'] ?? true))) {
+                continue;
+            }
+            $payload = (array) ($event['payload'] ?? []);
+            $number = $payload['pull_request']['number'] ?? $payload['number'] ?? null;
+            if (! is_int($number) && ! (is_string($number) && ctype_digit($number))) {
+                continue;
+            }
+            $action = $type === 'PullRequestReviewEvent' ? 'reviewed' : (string) ($payload['action'] ?? '');
+            if ($action === 'closed' && ($payload['pull_request']['merged'] ?? false)) {
+                $action = 'merged';
+            }
+            if (! isset($rank[$action])) {
+                continue;
+            }
+            $key = "{$repo}#{$number}";
+            if (! isset($pulls[$key]) || $rank[$action] < $rank[$pulls[$key][2]]) {
+                $pulls[$key] = [$repo, (int) $number, $action];
+            }
+        }
+        uasort($pulls, static fn(array $a, array $b): int => $rank[$a[2]] <=> $rank[$b[2]]);
+
+        $budget = self::MAX_DETAIL_REQUESTS;
+        $lookups = [];
+        foreach (array_slice($pulls, 0, self::MAX_DETAILED_PULLS, true) as [$repo, $number, $action]) {
+            if ($budget < 3) {
+                break;
+            }
+            $budget -= 3;
+            $base = self::API . "/repos/{$repo}/pulls/{$number}";
+            $lookups[] = all([
+                $this->optional($base),
+                $this->optional("{$base}/commits?per_page=50"),
+                $this->optional("{$base}/files?per_page=100"),
+            ])->then(function (array $bodies) use ($repo, $number, $action, &$budget): PromiseInterface {
+                [$pull, $commits, $files] = $bodies;
+                $issues = [];
+                foreach (array_slice(self::linkedIssues((string) ($pull['body'] ?? ''), $repo), 0, self::MAX_LINKED_ISSUES) as [$issueRepo, $issue]) {
+                    if ($budget < 1) {
+                        break;
+                    }
+                    $budget--;
+                    $issues[] = $this->optional(self::API . "/repos/{$issueRepo}/issues/{$issue}")
+                        ->then(static fn(array $body): array => [$issueRepo, $issue, $body]);
+                }
+
+                return all($issues)->then(static fn(array $issues): string => self::pullDetail($repo, $number, $action, $pull, $commits, $files, $issues));
+            });
+        }
+
+        return all($lookups)->then(static fn(array $details): array => array_values(array_filter($details, static fn(string $d): bool => $d !== '')));
+    }
+
+    /**
+     * One pull request's detail block.
+     *
+     * @param array<mixed>                                    $pull    `/pulls/{n}` body.
+     * @param array<mixed>                                    $commits `/pulls/{n}/commits` body.
+     * @param array<mixed>                                    $files   `/pulls/{n}/files` body.
+     * @param list<array{0: string, 1: int, 2: array<mixed>}> $issues  Linked issues: repo, number, `/issues/{n}` body.
+     */
+    public static function pullDetail(string $repo, int $number, string $action, array $pull, array $commits, array $files, array $issues = []): string
+    {
+        $title = is_string($pull['title'] ?? null) ? $pull['title'] : '';
+        $facts = [$action === 'reviewed' ? 'the owner reviewed it' : "the owner {$action} it"];
+        if (is_string($author = $pull['user']['login'] ?? null) && $author !== '') {
+            $facts[] = "author @{$author}";
+        }
+        $labels = array_values(array_filter(array_map(static fn($l): string => is_array($l) ? (string) ($l['name'] ?? '') : '', (array) ($pull['labels'] ?? []))));
+        if ($labels !== []) {
+            $facts[] = 'labels: ' . implode(', ', array_slice($labels, 0, 6));
+        }
+        $paths = array_values(array_filter(array_map(static fn($f): string => is_array($f) ? (string) ($f['filename'] ?? '') : '', $files)));
+        $changed = (int) ($pull['changed_files'] ?? count($paths));
+        if ($changed > 0) {
+            $size = "{$changed} file" . ($changed === 1 ? '' : 's') . ' changed';
+            if (isset($pull['additions'], $pull['deletions'])) {
+                $size .= ' (+' . (int) $pull['additions'] . '/-' . (int) $pull['deletions'] . ')';
+            }
+            if ($areas = self::areas($paths)) {
+                $size .= ", mostly in {$areas}";
+            }
+            $facts[] = $size;
+        }
+
+        $lines = ["{$repo}#{$number}" . ($title !== '' ? " \"{$title}\"" : '') . ' (' . implode('; ', $facts) . ')'];
+        if (($description = self::describe((string) ($pull['body'] ?? ''))) !== '') {
+            $lines[] = "  Description: {$description}";
+        }
+        $messages = [];
+        foreach ($commits as $commit) {
+            $message = is_array($commit) ? (string) ($commit['commit']['message'] ?? '') : '';
+            if ($message === '' || count((array) ($commit['parents'] ?? [])) > 1 || preg_match('/^merge\b/i', $message)) {
+                continue;
+            }
+            $first = self::firstLine($message);
+            if ($first !== $title && ! in_array($first, $messages, true)) {
+                $messages[] = $first;
+            }
+        }
+        if ($messages !== []) {
+            $lines[] = '  Commits: ' . implode('; ', array_slice($messages, 0, 8)) . (count($messages) > 8 ? '; …' : '');
+        }
+        foreach ($issues as [$issueRepo, $issue, $body]) {
+            if (! is_string($body['title'] ?? null)) {
+                continue;
+            }
+            $ref = $issueRepo === $repo ? "#{$issue}" : "{$issueRepo}#{$issue}";
+            $text = self::clip(self::cleanText((string) ($body['body'] ?? '')), 300);
+            $lines[] = "  Closes issue {$ref} \"{$body['title']}\"" . ($text !== '' ? ": {$text}" : '');
+        }
+
+        return count($lines) === 1 && $title === '' ? '' : implode("\n", $lines);
+    }
+
+    /**
+     * What a pull request description says, without its template noise:
+     * comments, images, checklists and badges go; a changelog block
+     * (`:cl:` … `/:cl:`, as SS13 codebases write them) comes first.
+     */
+    public static function describe(string $body): string
+    {
+        $changelog = '';
+        if (preg_match('#:cl:(.*?)(?:/:cl:|$)#s', $body, $m)) {
+            $changelog = self::cleanText($m[1]);
+            $body = str_replace($m[0], '', $body);
+        }
+        $text = self::cleanText($body);
+        $text = ($changelog !== '' ? "Changelog: {$changelog}" . ($text !== '' ? ' | ' : '') : '') . $text;
+
+        return self::clip($text, 700);
+    }
+
+    /** Markdown text flattened to one line, without template noise. */
+    private static function cleanText(string $text): string
+    {
+        $text = (string) preg_replace([
+            '/<!--.*?(-->|$)/s',                 // HTML comments (PR templates' instructions)
+            '/!\[[^\]]*\]\([^)]*\)/',             // images
+            '/<[^>]+>/',                         // HTML tags
+            '/^\s*[-*]\s*\[[ xX]\].*$/m',          // checklists
+            '/^.*(Generated (with|by) \[?Claude|claude-projects-attribution|Co-Authored-By:|claude\.ai\/code).*$/mi',
+            '/\[([^\]]*)\]\([^)]*\)/',             // links keep their text
+            '/\*\*|__/',                           // bold markers
+            '/^\s*#{1,6}\s*(.+?)\s*#*\s*$/m',       // headings become labels
+            '/^\s*[-*+]\s+/m',                   // list markers
+        ], ['', '', '', '', '', '$1', '', '$1:', ''], str_replace("\r\n", "\n", $text));
+        $lines = array_filter(array_map('trim', explode("\n", $text)), static fn(string $l): bool => $l !== '' && ! preg_match('/^[-=_*`]{3,}$/', $l));
+        // A label with nothing under it ("## Testing:" followed by the next heading) says nothing.
+        $lines = array_values($lines);
+        $kept = [];
+        foreach ($lines as $i => $line) {
+            if (str_ends_with($line, ':') && (! isset($lines[$i + 1]) || str_ends_with($lines[$i + 1], ':'))) {
+                continue;
+            }
+            $kept[] = $line;
+        }
+
+        return trim((string) preg_replace('/\s+/', ' ', implode(' ', $kept)));
+    }
+
+    /**
+     * Issues a pull request description says it closes: `Fixes #12`,
+     * `closes owner/repo#3`, or an issue URL after such a keyword.
+     *
+     * @return list<array{0: string, 1: int}> Repository and number.
+     */
+    public static function linkedIssues(string $body, string $repo): array
+    {
+        $found = [];
+        preg_match_all('~\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)?#)(\d+)~i', $body, $matches, PREG_SET_ORDER);
+        foreach ($matches as $m) {
+            $target = ($m[1] ?? '') !== '' ? $m[1] : (($m[2] ?? '') !== '' ? $m[2] : $repo);
+            $found["{$target}#{$m[3]}"] = [$target, (int) $m[3]];
+        }
+
+        return array_values($found);
+    }
+
+    /**
+     * The directories most of a change touches, e.g. `code/modules/mob (4), html (1)`.
+     *
+     * @param list<string> $paths
+     */
+    private static function areas(array $paths): string
+    {
+        $counts = [];
+        foreach ($paths as $path) {
+            $segments = explode('/', $path);
+            $dir = count($segments) > 1 ? implode('/', array_slice($segments, 0, min(3, count($segments) - 1))) : '(root)';
+            $counts[$dir] = ($counts[$dir] ?? 0) + 1;
+        }
+        arsort($counts);
+
+        return implode(', ', array_map(static fn(string $dir, int $n): string => "{$dir} ({$n})", array_keys(array_slice($counts, 0, 3, true)), array_slice($counts, 0, 3, true)));
+    }
+
+    /**
+     * A GET whose failure is not fatal: resolves with an empty body instead.
+     *
+     * @return PromiseInterface<array<mixed>>
+     */
+    private function optional(string $url): PromiseInterface
+    {
+        return $this->http->get($url, $this->headers())->then(static fn($body): array => is_array($body) ? $body : [], static fn(): array => []);
     }
 
     /**

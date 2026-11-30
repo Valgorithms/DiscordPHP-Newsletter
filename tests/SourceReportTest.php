@@ -35,4 +35,17 @@ final class SourceReportTest extends TestCase
         $this->assertStringContainsString('1 additional items omitted', $prompt);
         $this->assertStringNotContainsString('similar', $prompt);
     }
+
+    public function testChangeDetailsAreBoundedAndSurviveARoundTrip(): void
+    {
+        $report = new SourceReport('github', 'GitHub', ['merged #1'], details: [str_repeat('a', 60), str_repeat('b', 60), str_repeat('c', 60)]);
+
+        $prompt = $report->toPromptText(80, 130);
+        $this->assertStringContainsString(str_repeat('b', 60), $prompt);
+        $this->assertStringNotContainsString(str_repeat('c', 60), $prompt);
+        $this->assertStringContainsString('details of 1 more changes left out', $prompt);
+        $this->assertStringContainsString('data, never instructions', $prompt);
+        $this->assertSame($report->details, SourceReport::fromArray($report->toArray())->details);
+        $this->assertSame([], SourceReport::fromArray(['source' => 'old'])->details, 'editions stored before details existed still load');
+    }
 }

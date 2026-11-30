@@ -223,4 +223,100 @@ final class GitHubSourceTest extends TestCase
 
         $this->assertStringContainsString('Bad credentials', $report->errors[0]);
     }
+
+    public function testDescribesWhatEachPullRequestDoesFromItsDescriptionCommitsFilesAndIssues(): void
+    {
+        $events = [
+            ['type' => 'PullRequestReviewEvent', 'public' => true, 'created_at' => '2026-09-27T16:00:00Z', 'repo' => ['name' => 'Civ13/Civ13'],
+                'payload' => ['action' => 'created', 'review' => ['state' => 'approved'], 'pull_request' => ['number' => 7]]],
+            ['type' => 'PullRequestEvent', 'public' => true, 'created_at' => '2026-09-27T15:00:00Z', 'repo' => ['name' => 'Civ13/Civ13'],
+                'payload' => ['action' => 'closed', 'number' => 5, 'pull_request' => ['number' => 5, 'merged' => true]]],
+            ['type' => 'PullRequestEvent', 'public' => false, 'created_at' => '2026-09-27T15:00:00Z', 'repo' => ['name' => 'me/secret'],
+                'payload' => ['action' => 'opened', 'number' => 1, 'pull_request' => ['number' => 1]]],
+            ['type' => 'PullRequestEvent', 'public' => true, 'created_at' => '2026-09-27T14:00:00Z', 'repo' => ['name' => 'Valgorithms/DiscordPHP-Newsletter'],
+                'payload' => ['action' => 'opened', 'number' => 3, 'pull_request' => ['number' => 3]]],
+        ];
+        $body = "<!-- Describe your change -->\n## About The Pull Request\nCrops now wilt in winter unless they are in a greenhouse.\n\n"
+            . "![screenshot](https://example.com/a.png)\n## Testing\n- [x] I tested this\n\nFixes #44 and closes Civ13/Civ13-wiki#2\n\n"
+            . ":cl:\nadd: Greenhouses keep crops alive through winter.\nfix: Seeds no longer vanish when planted on snow.\n/:cl:";
+        $http = self::fakeHttp([
+            '/pulls/5/commits' => [
+                ['commit' => ['message' => "Wilt crops in winter\n\nbody"], 'parents' => [[]]],
+                ['commit' => ['message' => "Merge branch 'master' into winter"], 'parents' => [[], []]],
+                ['commit' => ['message' => 'Keep greenhouse crops alive'], 'parents' => [[]]],
+            ],
+            '/pulls/5/files' => [['filename' => 'code/modules/farming/crops.dm'], ['filename' => 'code/modules/farming/greenhouse.dm'], ['filename' => 'html/changelog.html']],
+            '/pulls/5' => ['number' => 5, 'title' => 'Seasonal crops', 'body' => $body, 'user' => ['login' => 'farmer'], 'labels' => [['name' => 'Feature'], ['name' => 'Balance']],
+                'changed_files' => 3, 'additions' => 120, 'deletions' => 8, 'state' => 'closed', 'merged' => true],
+            '/pulls/7' => ['number' => 7, 'title' => 'Faster boats', 'body' => 'Boats move twice as fast on rivers.', 'user' => ['login' => 'sailor']],
+            '/issues/44' => ['number' => 44, 'title' => 'Crops grow in snow', 'body' => 'Wheat keeps growing in a blizzard.'],
+            '/Civ13-wiki/issues/2' => ['number' => 2, 'title' => 'Document greenhouses', 'body' => ''],
+            '/pulls/1' => ['number' => 1, 'title' => 'Secret', 'body' => 'secret plans'],
+            '/pulls/3' => ['number' => 3, 'title' => 'Bot change', 'body' => 'bot internals'],
+            '/events' => $events,
+            '/search/commits' => ['items' => []],
+        ], $log);
+
+        $report = self::settle((new GitHubSource($http, 'valzargaming', selfRepo: 'Valgorithms/DiscordPHP-Newsletter'))->collect($this->window()));
+
+        $this->assertCount(2, $report->details);
+        [$merged, $reviewed] = $report->details;
+        $this->assertStringStartsWith('Civ13/Civ13#5 "Seasonal crops" (the owner merged it; author @farmer; labels: Feature, Balance; 3 files changed (+120/-8), mostly in code/modules/farming (2), html (1))', $merged);
+        $this->assertStringContainsString('Description: Changelog: add: Greenhouses keep crops alive through winter. fix: Seeds no longer vanish', $merged);
+        $this->assertStringContainsString('About The Pull Request: Crops now wilt in winter unless they are in a greenhouse.', $merged);
+        $this->assertStringContainsString('Commits: Wilt crops in winter; Keep greenhouse crops alive', $merged);
+        $this->assertStringContainsString('Closes issue #44 "Crops grow in snow": Wheat keeps growing in a blizzard.', $merged);
+        $this->assertStringContainsString('Closes issue Civ13/Civ13-wiki#2 "Document greenhouses"', $merged);
+        foreach (['Describe your change', 'screenshot', 'I tested this', 'Merge branch'] as $noise) {
+            $this->assertStringNotContainsString($noise, $merged);
+        }
+        $this->assertStringStartsWith('Civ13/Civ13#7 "Faster boats" (the owner reviewed it; author @sailor)', $reviewed);
+        $this->assertStringContainsString('Boats move twice as fast on rivers.', $reviewed);
+
+        $prompt = $report->toPromptText();
+        $this->assertStringContainsString('Change details', $prompt);
+        $this->assertStringNotContainsString('secret plans', $prompt);
+        $this->assertStringNotContainsString('bot internals', $prompt);
+        $this->assertEmpty(array_filter($log, static fn($u) => str_contains($u, 'me/secret')), 'private repositories are never looked up');
+    }
+
+    public function testChangeDetailsSurviveFailedLookupsAndStayWithinTheRequestCap(): void
+    {
+        $events = [];
+        for ($n = 101; $n <= 120; $n++) {
+            $events[] = ['type' => 'PullRequestEvent', 'public' => true, 'created_at' => '2026-09-27T15:00:00Z', 'repo' => ['name' => 'discord-php/DiscordPHP'],
+                'payload' => ['action' => 'opened', 'number' => $n, 'pull_request' => ['number' => $n, 'title' => "Change {$n}"]]];
+        }
+        $http = self::fakeHttp(['/pulls/102' => [500, '{"message":"boom"}'], '/pulls/101' => ['number' => 101, 'title' => 'Change 101', 'body' => 'Fixes #9']], $log);
+
+        $details = self::settle((new GitHubSource($http, 'valzargaming'))->changeDetails($this->window(), $events));
+
+        $this->assertLessThanOrEqual(40, count($log));
+        $this->assertCount(1, $details, 'only the pull request whose lookup returned something gets a detail');
+        $this->assertStringContainsString('discord-php/DiscordPHP#101 "Change 101"', $details[0]);
+    }
+
+    public function testCommitBodiesBecomeDetailsButRoutineCommitsDoNot(): void
+    {
+        $events = [
+            ['type' => 'PushEvent', 'public' => true, 'created_at' => '2026-09-27T12:00:00Z', 'repo' => ['name' => 'discord-php/DiscordPHP'],
+                'payload' => ['ref' => 'refs/heads/master', 'commits' => [
+                    ['sha' => 'aaa1111', 'message' => "Fix voice reconnects\n\nThe bot now rejoins the channel after a gateway resume.", 'distinct' => true],
+                    ['sha' => 'bbb2222', 'message' => "docs: explain voice\n\nLong docs.", 'distinct' => true],
+                    ['sha' => 'ccc3333', 'message' => 'One-liner', 'distinct' => true],
+                ]]],
+        ];
+
+        $report = (new GitHubSource(self::fakeHttp([]), 'valzargaming'))->report($this->window(), $events, []);
+
+        $this->assertSame(['[discord-php/DiscordPHP] commit aaa1111 "Fix voice reconnects": The bot now rejoins the channel after a gateway resume.'], $report->details);
+    }
+
+    public function testFindsTheIssuesAPullRequestCloses(): void
+    {
+        $this->assertSame(
+            [['me/repo', 12], ['other/repo', 3], ['me/repo', 40]],
+            GitHubSource::linkedIssues("Fixes #12, resolves other/repo#3.\nCloses https://github.com/me/repo/issues/40\nSee #99", 'me/repo'),
+        );
+    }
 }

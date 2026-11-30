@@ -62,7 +62,7 @@ final class Writer
         private readonly string $author,
         private readonly string $voice = 'first',
         private readonly string $style = '',
-        private readonly int $words = 300,
+        private readonly int $words = 600,
         private readonly bool $factCheck = true,
         ?LoggerInterface $logger = null,
     ) {
@@ -131,15 +131,20 @@ final class Writer
         $this->logger->info("Asking the model for {$report->source} notes…");
 
         return $this->llm->chat([
-            ['role' => 'system', 'content' => 'You are the research assistant for a personal daily newsletter. You read raw activity logs and explain, in plain English, what the person was actually working on. You never invent facts.'],
+            ['role' => 'system', 'content' => 'You are the research assistant for a community newsletter. You read raw activity logs and the descriptions of the changes in them, and explain in plain English what was actually worked on and what it means for the people who use those projects. You never invent facts.'],
             ['role' => 'user', 'content' => <<<PROMPT
-                Below is today's raw activity from one source. Write short notes for the newsletter writer that explain what
+                Below is today's raw activity from one source. Write notes for the newsletter writer that explain what
                 was going on, not a copy of the log:
-                - group the activity into 1 to 4 themes; use fewer when there is little evidence (for example "reviewing community pull requests about command
-                  handling and autocomplete", or "launched the DiscordPHP.org website");
-                - for each theme say, in a sentence or two, what the work was about and what came of it (merged, shipped,
-                  sent back for changes, still in progress), using the titles and commit messages to understand it;
-                - keep the names that matter (projects, servers, games) and at most a few PR numbers for the biggest items;
+                - group the activity by project, then into themes inside it; use 1 to 6 themes in all, fewer when there
+                  is little evidence (for example "Civ13: reworked how crops grow in winter", or "launched the
+                  DiscordPHP.org website");
+                - for each theme explain, in two to four sentences, what changed and who notices it: players of a game or
+                  server, people hosting it, developers using a library, or contributors. When the change details say what
+                  was broken or missing before and how it behaves now, say so in plain words. Use the descriptions,
+                  changelog entries, linked issues and commit messages for this, not only the titles;
+                - say what came of each theme (merged, shipped, released, sent back for changes, still in progress);
+                - keep the names that matter (projects, servers, games, features) and the owner/repo#123 reference of the
+                  biggest items, at most one per theme;
                 - skip routine noise (branch creation, single stars, one-off chatter) unless nothing else happened;
                 - the newsletter itself being written, posted or published is not work: never mention it;
                 - lines marked "{$this->selfLabel()}" are changes to the bot that writes this newsletter: describe only what
@@ -147,9 +152,12 @@ final class Writer
                 - Bridge messages are self-reported conversation: distinguish a question, intention or plan from an
                   explicit completed action. An owner saying something is not independent verification;
                 - preserve the actor and status: opening a PR is not merging it; merging is not a release, deployment,
-                  or passing test. Reviewing someone else's work does not mean the author wrote it;
+                  or passing test. Reviewing or merging someone else's work does not mean the owner wrote it: name the
+                  author when the details give one;
                 - for an open PR, describe intended behavior with "proposes" or "aims to", never "ensures" or "now does";
-                - omit branch names, routine tooling and PR-number lists. Keep concrete behavior changes and releases;
+                - a description, changelog or issue says what its author intended; do not add benefits, numbers or
+                  effects it does not state;
+                - omit branch names, file paths and routine tooling. Keep concrete behavior changes and releases;
                 - do not infer time spent, motivations, feelings or future plans from event counts;
                 - error notes and omitted items mean incomplete coverage, not inactivity;
                 - snapshot playtime marked approximate must stay approximate; never state it as an exact daily total;
@@ -254,8 +262,11 @@ final class Writer
                 A mention of what an earlier edition reported is supported when that edition says it, but it must not be
                 presented as today's work. If a project was introduced earlier, retain only today's new progress; remove
                 a repeated announcement. Remove any mention of the newsletter itself being written, posted or published.
-                Cut generic busy-day openings, hype, branch names and repeated details. Keep supported facts and the
-                author's voice; do not pad the corrected draft to its original length or publish raw error diagnostics.
+                An explanation of what a change does or who it affects is supported only when the change details (a
+                description, changelog entry, linked issue or commit message) say it; keep those, and correct or remove
+                ones that go beyond them.
+                Cut generic busy-day openings, hype, branch names and repeated details. Keep supported facts, the section
+                structure and the author's voice; do not pad the corrected draft or publish raw error diagnostics.
                 Reply with ONLY the corrected newsletter, in exactly the same Markdown format.
                 PROMPT],
         ], 0.1, false);
@@ -514,11 +525,16 @@ final class Writer
         return <<<FORMAT
             Reply with only the newsletter, in this Markdown format and nothing before or after it:
 
-            # A short headline specific to today
-            One short opening paragraph leading with the most useful concrete result.
+            # A headline naming the edition's biggest change
+            An opening paragraph of two or three sentences that tells readers what this edition covers, leading with
+            the most useful concrete result.
 
-            ## A section title (optional: only when the day had clearly separate parts, at most 3)
-            One or two paragraphs.
+            ## The first project or theme
+            One to three short paragraphs: what changed, how it affects the people who use it, and what is still in
+            progress. A short list of smaller fixes in the same project may follow, one line each starting with "- ".
+
+            ## One more section for each other project or theme that had real news (at most 6 sections in all)
+            The same shape.
 
             — A one-line sign-off
             FORMAT;
@@ -532,14 +548,19 @@ final class Writer
         $style = $this->style !== '' ? "\nExtra style guidance from {$this->author}: {$this->style}" : '';
 
         return <<<PROMPT
-            You write {$this->author}'s daily newsletter: a friendly, plain-English recap of the day, posted for their community.
-            {$voice} It should read like a short letter to readers, not a changelog.
+            You write {$this->author}'s newsletter for their community: players of their games and servers, and the developers
+            who use their libraries and bots. {$voice} Each edition reads like an issue of a real newsletter, not a changelog
+            or a list of pull request titles: a headline and an opening that tell readers what is new, then one section
+            per project or theme that explains what changed and why it matters to the people who use it.
             Rules:
-            - Write in flowing paragraphs. Do not use bullet lists.
-            - Summarise what the day's work was about and why it matters: the themes, what shipped, what is in progress.
-              Never go through pull requests, commits or messages one by one; mention at most two or three by name or
-              number when they were the day's highlights (refer to them as owner/repo#123).
-            - Lead with a concrete result or next step. Avoid generic openings such as "It has been a busy day",
+            - Give each project or theme with real news its own "## " section, most important first. Write each section
+              as short paragraphs; a brief "- " list is fine only for several small fixes in the same project.
+            - Explain changes in readers' terms: what was broken, missing or awkward before, what is different now, and
+              who will notice (players, server hosts, library users, contributors). Draw this from the notes, which come
+              from pull request descriptions, changelogs, linked issues and commit messages. Never just reword a title.
+            - Never go through pull requests, commits or messages one by one. Refer to at most one pull request per
+              section, as owner/repo#123, after explaining it.
+            - Lead with a concrete result. Avoid generic openings such as "It has been a busy day",
               "productive Friday" or "a massive day of progress", and unsupported hype such as "seamless" or "robust".
             - Merge duplicate coverage across sources into one topic. Omit branch names and tooling details unless
               they directly change what readers can do. Mention a release only when a release is recorded.
@@ -555,7 +576,8 @@ final class Writer
               being written, posted or published as work. Changes to the bot that writes it are news only when they
               change what it does.
             - Discord markdown is fine for emphasis (**bold**, *italics*, `code`). No tables, no HTML, no @everyone/@here, no emoji spam.
-            - Aim for up to {$this->words} words; write less when there is little new information. Never pad the draft.
+            - Aim for up to {$this->words} words; write less when there is little new information. Never pad the draft
+              or invent impact to fill space.
               The headline names one main project and its specific change, not a broad roundup of project names.
               Never use just "Daily recap".{$style}
             PROMPT;

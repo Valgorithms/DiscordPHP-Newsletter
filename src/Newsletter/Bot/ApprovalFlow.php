@@ -111,16 +111,26 @@ final class ApprovalFlow
      */
     public function sendForApproval(array $edition): PromiseInterface
     {
-        return $this->dm(Renderer::approval($edition, $this->window($edition), $this->destinations()))
-            ->then(function (Message $message) use ($edition): array {
-                $edition = $this->state->edition($edition['key']) ?? $edition;
-                $edition['status'] = StateStore::STATUS_PENDING;
-                $edition['dm_message_ids'][] = $message->id;
-                $this->state->putEdition($edition);
-                $this->logger->info("Edition {$edition['key']} r{$edition['revision']} sent for approval");
+        $messages = Renderer::approval($edition, $this->window($edition), $this->destinations());
+        $ids = [];
+        $chain = resolve(null);
+        foreach ($messages as $builder) {
+            // One after another, so the parts arrive in order.
+            $chain = $chain->then(fn(): PromiseInterface => $this->dm($builder))
+                ->then(function (Message $message) use (&$ids): void {
+                    $ids[] = $message->id;
+                });
+        }
 
-                return $edition;
-            });
+        return $chain->then(function () use ($edition, &$ids, $messages): array {
+            $edition = $this->state->edition($edition['key']) ?? $edition;
+            $edition['status'] = StateStore::STATUS_PENDING;
+            $edition['dm_message_ids'] = array_merge((array) ($edition['dm_message_ids'] ?? []), $ids);
+            $this->state->putEdition($edition);
+            $this->logger->info("Edition {$edition['key']} r{$edition['revision']} sent for approval" . (count($messages) > 1 ? ' in ' . count($messages) . ' messages' : ''));
+
+            return $edition;
+        });
     }
 
     // --- owner actions --------------------------------------------------------
@@ -138,23 +148,86 @@ final class ApprovalFlow
                 return reject(new \RuntimeException("Newsletter channel {$this->channelId} is not visible to the bot."));
             }
 
-            return $channel->sendMessage(Renderer::newsletter(Draft::fromArray($edition['draft']), $this->window($edition)))
-                ->then(function (Message $posted) use ($edition): Message {
-                    $edition['status'] = StateStore::STATUS_POSTED;
-                    $edition['posted_message_id'] = $posted->id;
-                    $edition['posted_url'] = $posted->link;
-                    $edition['posted_at'] = date(DATE_ATOM);
-                    $this->state->putEdition($edition);
-                    $this->state->recordPublished($edition);
-                    $this->dm("✅ Posted the {$edition['key']} newsletter: {$posted->link}");
-                    $this->logger->info("Edition {$edition['key']} posted");
-                    $this->crosspost($edition['key'], $posted);
-                    $this->publishToSites($edition['key']);
-                    $this->publishToReddit($edition['key']);
-                    $this->publishToTelegram($edition['key']);
+            return $this->postParts($channel, $edition)->then(function (array $posted) use ($edition): Message {
+                $edition = $this->state->edition($edition['key']) ?? $edition;
+                $count = count($posted);
+                $edition['status'] = StateStore::STATUS_POSTED;
+                $edition['posted_message_id'] = $posted[0]->id;
+                $edition['posted_url'] = $posted[0]->link;
+                $edition['posted_message_ids'] = array_map(static fn(Message $m) => $m->id, $posted);
+                $edition['posted_urls'] = array_map(static fn(Message $m) => $m->link, $posted);
+                $edition['posted_at'] = date(DATE_ATOM);
+                unset($edition['posting']);
+                $this->state->putEdition($edition);
+                $this->state->recordPublished($edition);
+                $this->dm($count > 1
+                    ? "✅ Posted the {$edition['key']} newsletter in {$count} parts:\n" . implode("\n", array_map(static fn(int $i, Message $m) => '• Part ' . ($i + 1) . ": {$m->link}", array_keys($posted), $posted))
+                    : "✅ Posted the {$edition['key']} newsletter: {$posted[0]->link}");
+                $this->logger->info("Edition {$edition['key']} posted" . ($count > 1 ? " in {$count} parts" : ''));
+                $this->crosspost($edition['key'], $posted);
+                $this->publishToSites($edition['key']);
+                $this->publishToReddit($edition['key']);
+                $this->publishToTelegram($edition['key']);
 
-                    return $posted;
+                return $posted[0];
+            });
+        });
+    }
+
+    /**
+     * Posts every part of the edition's current revision to `$channel`, in
+     * order. Each posted part is saved and logged as it goes, so when one fails
+     * the owner is told which parts went out, and approving again posts only
+     * the rest instead of repeating them.
+     *
+     * @param array<string, mixed> $edition
+     *
+     * @return PromiseInterface<list<Message>> The posted messages, in order.
+     */
+    private function postParts(Channel $channel, array $edition): PromiseInterface
+    {
+        $key = (string) $edition['key'];
+        $parts = Renderer::newsletter(Draft::fromArray($edition['draft']), $this->window($edition));
+        $count = count($parts);
+        $progress = (array) ($edition['posting'] ?? []);
+        if (($progress['revision'] ?? null) !== $edition['revision'] || ($progress['parts'] ?? null) !== $count) {
+            $progress = ['revision' => $edition['revision'], 'parts' => $count, 'message_ids' => []];
+        }
+        $posted = [];
+        $chain = resolve(null);
+        foreach ($parts as $i => $builder) {
+            $chain = $chain->then(function () use ($channel, $builder, $i, $count, $key, &$posted, &$progress): PromiseInterface {
+                if (isset($progress['message_ids'][$i])) {
+                    // Posted by an earlier approval that stopped partway.
+                    return $channel->messages->fetch($progress['message_ids'][$i])->then(function (Message $message) use (&$posted): void {
+                        $posted[] = $message;
+                    });
+                }
+
+                return $channel->sendMessage($builder)->then(function (Message $message) use ($i, $count, $key, &$posted, &$progress): void {
+                    $posted[] = $message;
+                    $progress['message_ids'][$i] = $message->id;
+                    $edition = $this->state->edition($key);
+                    if ($edition !== null) {
+                        $edition['posting'] = $progress;
+                        $this->state->putEdition($edition);
+                    }
+                    if ($count > 1) {
+                        $this->logger->info("Edition {$key} part " . ($i + 1) . " of {$count} posted: {$message->link}");
+                    }
                 });
+            });
+        }
+
+        return $chain->then(function () use (&$posted): array {
+            return $posted;
+        }, function (\Throwable $e) use ($count, &$posted): PromiseInterface {
+            if ($posted === []) {
+                return reject($e);
+            }
+            $done = count($posted);
+
+            return reject(new \RuntimeException("only {$done} of the {$count} parts were posted ({$e->getMessage()}). Approve again to post the rest; the posted parts will not be repeated", 0, $e));
         });
     }
 
@@ -469,32 +542,38 @@ final class ApprovalFlow
     }
 
     /**
-     * Publishes the posted newsletter to the servers following the channel, when
-     * it is an announcement channel, and DMs the outcome. Skipped for any other
-     * kind of channel, and for an edition already published.
+     * Publishes the posted newsletter, every part of it, to the servers
+     * following the channel, when it is an announcement channel, and DMs the
+     * outcome. Skipped for any other kind of channel, and for an edition
+     * already published.
      *
-     * @param Message|null $posted The posted message, when it is at hand; fetched otherwise.
+     * @param list<Message> $posted The posted messages, when they are at hand; fetched otherwise.
      */
-    private function crosspost(string $key, ?Message $posted = null): void
+    private function crosspost(string $key, array $posted = []): void
     {
         $edition = $this->state->edition($key);
         $channel = $this->discord->getChannel($this->channelId);
         if ($edition === null || ! empty($edition['crossposted']) || $channel?->type !== Channel::TYPE_GUILD_ANNOUNCEMENT || empty($edition['posted_message_id'])) {
             return;
         }
+        $ids = (array) ($edition['posted_message_ids'] ?? [$edition['posted_message_id']]);
 
-        ($posted ? resolve($posted) : $channel->messages->fetch($edition['posted_message_id']))
-            ->then(static fn(Message $message): PromiseInterface => $message->crossposted ? resolve($message) : $message->crosspost())
-            ->then(function () use ($key): void {
-                $edition = $this->state->edition($key);
-                $edition['crossposted'] = true;
-                $this->state->putEdition($edition);
-                $this->logger->info("Edition {$key} published to following servers");
-                $this->dm("📣 Published the {$key} newsletter to the servers that follow the channel.");
-            }, function (\Throwable $e) use ($key): void {
-                $this->logger->warning("Could not publish edition {$key} to following servers: {$e->getMessage()}");
-                $this->dm("⚠️ Posted, but could not publish the {$key} newsletter to following servers ({$e->getMessage()}). Send `!publish {$key}` to try again.");
-            });
+        $chain = resolve(null);
+        foreach ($ids as $i => $id) {
+            $chain = $chain
+                ->then(static fn(): PromiseInterface => isset($posted[$i]) ? resolve($posted[$i]) : $channel->messages->fetch($id))
+                ->then(static fn(Message $message): PromiseInterface => $message->crossposted ? resolve($message) : $message->crosspost());
+        }
+        $chain->then(function () use ($key, $ids): void {
+            $edition = $this->state->edition($key);
+            $edition['crossposted'] = true;
+            $this->state->putEdition($edition);
+            $this->logger->info("Edition {$key} published to following servers" . (count($ids) > 1 ? ' (' . count($ids) . ' parts)' : ''));
+            $this->dm("📣 Published the {$key} newsletter to the servers that follow the channel.");
+        }, function (\Throwable $e) use ($key): void {
+            $this->logger->warning("Could not publish edition {$key} to following servers: {$e->getMessage()}");
+            $this->dm("⚠️ Posted, but could not publish the {$key} newsletter to following servers ({$e->getMessage()}). Send `!publish {$key}` to try again.");
+        });
     }
 
     /**
