@@ -196,6 +196,94 @@ final class Draft
         return ['headline' => $this->headline, 'intro' => $this->intro, 'sections' => $this->sections, 'signoff' => $this->signoff];
     }
 
+    /** A pull request or issue number: `owner/repo#123`, `PR #123`, `pull request 123`, or a bare `#123`. */
+    private const REFERENCE = '(?:\b[\w.-]+\/[\w.-]+#\d+\b|\b(?:PRs?|pull requests?|issues?)\s*#?\d+\b|(?<![\w&\/])#\d{2,}\b)';
+
+    /**
+     * Words that, with references, make up a sentence that only says which pull
+     * requests carried the work ("These changes were implemented through …").
+     */
+    private const REFERENCE_FILLER = [
+        'a', 'an', 'and', 'are', 'as', 'both', 'by', 'change', 'changes', 'commit', 'commits', 'delivered', 'did', 'done',
+        'fix', 'fixes', 'for', 'from', 'implemented', 'in', 'included', 'introduced', 'is', 'issue', 'issues', 'it', 'its',
+        'landed', 'made', 'merged', 'of', 'part', 'pr', 'prs', 'pull', 'request', 'requests', 'see', 'shipped', 'that',
+        'the', 'their', 'these', 'this', 'those', 'through', 'two', 'update', 'updates', 'via', 'was', 'were', 'with', 'work',
+    ];
+
+    /**
+     * The same draft without pull request, issue or commit references, which a
+     * small model adds to fill space ("These changes were implemented through
+     * pull requests Civ13/Civ13#8556 and Civ13/Civ13#8557."): a sentence made of
+     * nothing but references and filler words is dropped, and a reference inside
+     * a sentence that says something else is taken out of it.
+     */
+    public function withoutReferences(): self
+    {
+        $sections = array_values(array_filter(
+            array_map(static fn(array $s): array => ['title' => $s['title'], 'body' => self::stripReferences($s['body'])], $this->sections),
+            static fn(array $s): bool => trim($s['body']) !== '',
+        ));
+        $intro = self::stripReferences($this->intro);
+        if ($sections === [] && $intro === '') {
+            return $this; // never strip a draft down to nothing
+        }
+
+        return new self(trim(self::removeReferences($this->headline)) ?: $this->headline, $intro, $sections, self::stripReferences($this->signoff));
+    }
+
+    private static function stripReferences(string $text): string
+    {
+        if (! preg_match('/' . self::REFERENCE . '/i', $text)) {
+            return $text;
+        }
+
+        $lines = [];
+        foreach (explode("\n", $text) as $line) {
+            // Sentences end at . ! ? followed by a space; list markers stay with their line.
+            $sentences = preg_split('/(?<=[.!?])\s+/', $line) ?: [$line];
+            $kept = [];
+            foreach ($sentences as $sentence) {
+                if (! preg_match('/' . self::REFERENCE . '/i', $sentence)) {
+                    $kept[] = $sentence;
+                    continue;
+                }
+                $words = preg_split('/[^a-z]+/', strtolower((string) preg_replace('/' . self::REFERENCE . '/i', ' ', $sentence)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+                if (count(array_diff($words, self::REFERENCE_FILLER)) <= 1) {
+                    continue; // only says which pull requests carried the work
+                }
+                $sentence = self::removeReferences($sentence);
+                if (trim($sentence, " \t-*.,;:") !== '') {
+                    $kept[] = $sentence;
+                }
+            }
+            $line = rtrim(implode(' ', $kept));
+            if ($kept === [] || preg_match('/^\s*(?:[-*]|\d+\.)\s*$/', $line)) {
+                continue; // a line (or list item) that held nothing but references
+            }
+            $lines[] = $line;
+        }
+
+        return trim((string) preg_replace("/\n{3,}/", "\n\n", implode("\n", $lines)));
+    }
+
+    /** `$text` with its references taken out, and the words that only introduced them ("merged in", "see"). */
+    private static function removeReferences(string $text): string
+    {
+        $text = (string) preg_replace([
+            '/\s*\(\s*(?:(?:see|in|via)\s+)?' . self::REFERENCE . '(?:\s*(?:,|and|&)\s*' . self::REFERENCE . ')*\s*\)/i', // "(Civ13/Civ13#1)" / "(see #1, #2)"
+            // ", merged in Civ13/Civ13#1" at the end; "Merged via Civ13/Civ13#1:" at the start
+            '/,?\s*\b(?:merged|landed|shipped|implemented|added|fixed|done)\s+(?:in|via|through|with|as)\s+(?:the\s+)?(?:pull\s+requests?\s+|PRs?\s+)?' . self::REFERENCE . '(?:\s*(?:,|and|&)\s*' . self::REFERENCE . ')*\s*(?=[.!?]?$)/i',
+            '/^(?:merged|landed|shipped|implemented|added|fixed|done)\s+(?:in|via|through|with|as)\s+(?:the\s+)?(?:pull\s+requests?\s+|PRs?\s+)?' . self::REFERENCE . '(?:\s*(?:,|and|&)\s*' . self::REFERENCE . ')*\s*[:,-]\s*/i',
+            '/,?\s*\b(?:in|via|through|with|from|see)\s+(?:the\s+)?(?:pull\s+requests?\s+|PRs?\s+)?' . self::REFERENCE . '(?:\s*(?:,|and|&)\s*' . self::REFERENCE . ')*/i',
+            '/\s*' . self::REFERENCE . '/i',
+        ], '', $text);
+        $text = (string) preg_replace(['/\s+([,.;:!?])/', '/\(\s*\)/', '/ {2,}/'], ['$1', '', ' '], $text);
+        // "Merged via …: smoother rides" loses its opening, so the rest now starts the sentence.
+        $text = (string) preg_replace_callback('/^(\s*)(\p{Ll})/u', static fn(array $m): string => $m[1] . mb_strtoupper($m[2]), $text);
+
+        return $text;
+    }
+
     /**
      * Discord-flavoured markdown, in the same shape {@see fromMarkdown()} reads:
      * used for previews and to hand a draft back to the model for revision.

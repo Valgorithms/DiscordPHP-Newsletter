@@ -143,8 +143,8 @@ final class Writer
                   was broken or missing before and how it behaves now, say so in plain words. Use the descriptions,
                   changelog entries, linked issues and commit messages for this, not only the titles;
                 - say what came of each theme (merged, shipped, released, sent back for changes, still in progress);
-                - keep the names that matter (projects, servers, games, features) and the owner/repo#123 reference of the
-                  biggest items, at most one per theme;
+                - keep the names that matter (projects, servers, games, features), but leave out pull request, issue and
+                  commit numbers (owner/repo#123): readers need to know what changed, not where it was filed;
                 - skip routine noise (branch creation, single stars, one-off chatter) unless nothing else happened;
                 - the newsletter itself being written, posted or published is not work: never mention it;
                 - lines marked "{$this->selfLabel()}" are changes to the bot that writes this newsletter: describe only what
@@ -215,7 +215,7 @@ final class Writer
         ];
 
         return $this->draftFrom($messages, 0.6)->then(
-            static fn(Draft $draft): array => ['draft' => $draft, 'fallback' => null],
+            static fn(Draft $draft): array => ['draft' => $draft->withoutReferences(), 'fallback' => null],
             function (\Throwable $e) use ($window, $reports, $notes): array {
                 $this->logger->warning("The model could not write the newsletter, using the template draft: {$e->getMessage()}");
 
@@ -265,11 +265,12 @@ final class Writer
                 An explanation of what a change does or who it affects is supported only when the change details (a
                 description, changelog entry, linked issue or commit message) say it; keep those, and correct or remove
                 ones that go beyond them.
-                Cut generic busy-day openings, hype, branch names and repeated details. Keep supported facts, the section
+                Cut generic busy-day openings, hype, branch names, repeated details, pull request, issue and commit
+                numbers (owner/repo#123, #123), and any sentence that only says which pull requests carried the work. Keep supported facts, the section
                 structure and the author's voice; do not pad the corrected draft or publish raw error diagnostics.
                 Reply with ONLY the corrected newsletter, in exactly the same Markdown format.
                 PROMPT],
-        ], 0.1, false);
+        ], 0.1, false)->then(static fn(Draft $draft): Draft => $draft->withoutReferences());
     }
 
     /**
@@ -302,6 +303,7 @@ final class Writer
 
                 Apply exactly those changes and nothing else. If they ask you to add a fact that is not in the facts above,
                 use their wording for it (they are the author and know what they did). Keep everything they did not mention.
+                Do not add pull request, issue or commit numbers unless they ask for them.
 
                 {$this->format()}
                 PROMPT],
@@ -558,8 +560,9 @@ final class Writer
             - Explain changes in readers' terms: what was broken, missing or awkward before, what is different now, and
               who will notice (players, server hosts, library users, contributors). Draw this from the notes, which come
               from pull request descriptions, changelogs, linked issues and commit messages. Never just reword a title.
-            - Never go through pull requests, commits or messages one by one. Refer to at most one pull request per
-              section, as owner/repo#123, after explaining it.
+            - Never go through pull requests, commits or messages one by one, and never cite pull request, issue or
+              commit numbers (owner/repo#123, #123): name the change itself. Never add a sentence about which pull
+              requests carried the work, such as "These changes were implemented through pull requests …".
             - Lead with a concrete result. Avoid generic openings such as "It has been a busy day",
               "productive Friday" or "a massive day of progress", and unsupported hype such as "seamless" or "robust".
             - Merge duplicate coverage across sources into one topic. Omit branch names and tooling details unless

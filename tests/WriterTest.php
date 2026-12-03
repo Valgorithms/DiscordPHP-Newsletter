@@ -75,6 +75,25 @@ final class WriterTest extends TestCase
         $this->assertStringContainsString('Check every claim', $this->prompts[2]);
     }
 
+    public function testTheWrittenNewsletterCitesNoPullRequestNumbers(): void
+    {
+        $draft = "# Winter farming\nCrops now survive winter in greenhouses. These changes were implemented through pull requests Civ13/Civ13#8556 and Civ13/Civ13#8557.\n\n— Bye";
+        $writer = new Writer($this->fakeLlm(['- greenhouses', $draft, $draft]), 'Valithor');
+
+        $written = self::settle($writer->write($this->window(), $this->reports()));
+
+        $this->assertSame('Crops now survive winter in greenhouses.', $written['draft']->intro);
+        $this->assertStringContainsString('leave out pull request, issue and', $this->prompts[0]);
+        $this->assertStringContainsString('any sentence that only says which pull requests carried the work', $this->prompts[2]);
+
+        // Edits the owner asks for are theirs: a number they ask to add stays.
+        $this->prompts = [];
+        $asked = "# Winter farming\nCrops now survive winter (Civ13/Civ13#8556).";
+        $revised = self::settle((new Writer($this->fakeLlm([$asked]), 'Valithor'))->revise(Draft::fromMarkdown($draft), 'Cite Civ13/Civ13#8556', []));
+        $this->assertStringContainsString('Civ13/Civ13#8556', $revised->intro);
+        $this->assertStringContainsString('unless they ask for them', $this->prompts[0]);
+    }
+
     public function testComposeRetriesOnceThenFallsBackToTheTemplate(): void
     {
         $writer = new Writer($this->fakeLlm(['notes', 'not json', 'still not json']), 'Valithor', factCheck: false);
