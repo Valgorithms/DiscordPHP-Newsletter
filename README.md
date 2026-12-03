@@ -35,7 +35,7 @@ native `/api/chat` for a bare origin, OpenAI-compatible `/v1/chat/completions` f
   revision's buttons can't post an outdated draft.
 - **Plain-English prose, not a changelog.** The model first turns each source's raw activity into themes ("reviewed
   community PRs on command handling"), then writes a few paragraphs about what the day's work was about and why it
-  mattered. It names at most a couple of highlights, never every PR or commit. It writes Markdown rather than JSON,
+  mattered. It names at most a couple of highlights, never PR or commit numbers. It writes Markdown rather than JSON,
   which local models handle far more reliably. It leads with a concrete result, combines duplicate coverage, avoids
   generic busy-day openings and hype, and writes less when there is little new information.
 - **Only your work, never its own.** The commits that publish an edition to the websites, and anything said in the

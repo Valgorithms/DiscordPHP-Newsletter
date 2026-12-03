@@ -17,6 +17,34 @@ use Newsletter\Draft;
 
 final class DraftTest extends TestCase
 {
+    public function testDropsPullRequestNumbersThatOnlyFillSpace(): void
+    {
+        $cases = [
+            'Crops now survive winter in greenhouses. These changes were implemented through pull requests Civ13/Civ13#8556 and Civ13/Civ13#8557.' => 'Crops now survive winter in greenhouses.',
+            'I fixed the crop bug (Civ13/Civ13#8556), so winter farms keep growing.' => 'I fixed the crop bug, so winter farms keep growing.',
+            'The relay now reconnects on its own, merged in discord-php/DiscordPHP#1567.' => 'The relay now reconnects on its own.',
+            'Players can now paint panels. See #8556 and #8557 for details.' => 'Players can now paint panels.',
+            'The doorman wakes sleeping worlds again. This was PR #12.' => 'The doorman wakes sleeping worlds again.',
+            'Saves are faster. Both fixes landed in pull request 8556 and pull request 8557.' => 'Saves are faster.',
+            'Merged via Civ13/Civ13#8556: smoother train rides for everyone on the map.' => 'Smoother train rides for everyone on the map.',
+            "- Fixed the doorman wakeup (Civ13/Civ13#8550)\n- Civ13/Civ13#8551\n- Faster saves" => "- Fixed the doorman wakeup\n- Faster saves",
+            // Not references: left alone.
+            'Our #1 priority stays the same, C# bots work, and 16x16 panels hang on walls.' => 'Our #1 priority stays the same, C# bots work, and 16x16 panels hang on walls.',
+        ];
+        foreach ($cases as $in => $out) {
+            $draft = (new Draft('Winter farming', 'An intro.', [['title' => 'Civ13', 'body' => $in]], 'Bye'))->withoutReferences();
+            $this->assertSame($out, $draft->sections[0]['body'], $in);
+        }
+
+        $onlyReferences = new Draft('Polls (discord-php/DiscordPHP#1400)', 'Polls landed. Implemented in discord-php/DiscordPHP#1400.', [['title' => 'Links', 'body' => 'discord-php/DiscordPHP#1400']], '');
+        $clean = $onlyReferences->withoutReferences();
+        $this->assertSame('Polls', $clean->headline);
+        $this->assertSame('Polls landed.', $clean->intro);
+        $this->assertSame([], $clean->sections, 'a section left with nothing is dropped');
+
+        $nothingElse = new Draft('Headline', '', [['title' => 'Links', 'body' => 'See Civ13/Civ13#1.']], '');
+        $this->assertSame($nothingElse, $nothingElse->withoutReferences(), 'a draft is never stripped down to nothing');
+    }
     public function testParsesJsonWrappedInFencesAndChatter(): void
     {
         $draft = Draft::fromLlmJson("Sure! Here it is:\n```json\n{\"headline\":\"Shipped v10.20\",\"intro\":\"Big day.\",\"sections\":[{\"title\":\"Code\",\"body\":\"Merged two PRs.\"}],\"signoff\":\"Cheers\"}\n```");
