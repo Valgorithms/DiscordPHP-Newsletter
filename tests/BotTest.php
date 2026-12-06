@@ -19,6 +19,7 @@ use Newsletter\Bot\Scheduler;
 use Newsletter\Draft;
 use Newsletter\StateStore;
 use Newsletter\Window;
+use Newsletter\Writer;
 
 final class BotTest extends TestCase
 {
@@ -69,6 +70,23 @@ final class BotTest extends TestCase
         $parts = Renderer::parts($draft, '-# Daily recap · Sunday');
 
         $this->assertSame([["# Headline\nIntro", "## T\nB", "Bye\n-# Daily recap · Sunday"]], $parts);
+    }
+
+    public function testTheDefaultLengthFillsAboutTwoParts(): void
+    {
+        // Prose like a real edition: short paragraphs with some **bold**, about 140 words per section.
+        $paragraph = 'Snakes can be caught using a **snake hook**, and once captured, they can be fed to produce venom. Poison frogs can be kept in a **terrarium** and bred to generate more venom over time. ';
+        $sections = [];
+        for ($words = 0, $i = 1; $words < Writer::WORDS; $i++) {
+            $body = trim(str_repeat($paragraph, 4));
+            $sections[] = ['title' => "Section {$i}", 'body' => $body];
+            $words += str_word_count(str_replace('**', '', $body));
+        }
+
+        $parts = Renderer::parts(new Draft('Venom arrives in Civ13', 'What is new for players.', $sections, 'Bye'), '-# Daily recap');
+
+        $this->assertCount(2, $parts, 'Writer::WORDS should use the second part, not spill into a third');
+        $this->assertSame([], array_filter($parts, static fn(array $p): bool => array_sum(array_map('mb_strlen', $p)) > Renderer::TEXT_BUDGET));
     }
 
     public function testALongNewsletterIsSplitIntoNumberedPartsInsteadOfTrimmed(): void

@@ -48,6 +48,12 @@ use function React\Promise\resolve;
  */
 final class Writer
 {
+    /**
+     * Default target length of an edition, in words: about two Discord parts.
+     * One part holds about 600 words ({@see \Newsletter\Bot\Renderer::TEXT_BUDGET}
+     * characters), and a longer edition is posted in several.
+     */
+    public const WORDS = 1200;
     private readonly LoggerInterface $logger;
 
     /**
@@ -62,7 +68,7 @@ final class Writer
         private readonly string $author,
         private readonly string $voice = 'first',
         private readonly string $style = '',
-        private readonly int $words = 600,
+        private readonly int $words = self::WORDS,
         private readonly bool $factCheck = true,
         ?LoggerInterface $logger = null,
     ) {
@@ -135,13 +141,15 @@ final class Writer
             ['role' => 'user', 'content' => <<<PROMPT
                 Below is today's raw activity from one source. Write notes for the newsletter writer that explain what
                 was going on, not a copy of the log:
-                - group the activity by project, then into themes inside it; use 1 to 6 themes in all, fewer when there
+                - group the activity by project, then into themes inside it; use 1 to 8 themes in all, fewer when there
                   is little evidence (for example "Civ13: reworked how crops grow in winter", or "launched the
                   DiscordPHP.org website");
-                - for each theme explain, in two to four sentences, what changed and who notices it: players of a game or
+                - for each theme explain, in three to six sentences, what changed and who notices it: players of a game or
                   server, people hosting it, developers using a library, or contributors. When the change details say what
-                  was broken or missing before and how it behaves now, say so in plain words. Use the descriptions,
-                  changelog entries, linked issues and commit messages for this, not only the titles;
+                  was broken or missing before, how it behaves now, and how to use it (the item, command, tool or steps),
+                  say so in plain words. Use the descriptions, changelog entries, linked issues and commit messages for
+                  this, not only the titles. The writer can only explain what these notes carry, so keep every supported
+                  detail a reader would care about;
                 - say what came of each theme (merged, shipped, released, sent back for changes, still in progress);
                 - keep the names that matter (projects, servers, games, features), but leave out pull request, issue and
                   commit numbers (owner/repo#123): readers need to know what changed, not where it was filed;
@@ -579,8 +587,10 @@ final class Writer
               being written, posted or published as work. Changes to the bot that writes it are news only when they
               change what it does.
             - Discord markdown is fine for emphasis (**bold**, *italics*, `code`). No tables, no HTML, no @everyone/@here, no emoji spam.
-            - Aim for up to {$this->words} words; write less when there is little new information. Never pad the draft
-              or invent impact to fill space.
+            - Aim for about {$this->words} words when the notes have that much to say. Use the room to explain each
+              change fully: what was wrong or missing before, how it works now, who will notice, and how to use it
+              when the notes say. Write less when there is little new information. Never pad the draft, repeat a
+              point, or invent impact to fill space.
               The headline names one main project and its specific change, not a broad roundup of project names.
               Never use just "Daily recap".{$style}
             PROMPT;
