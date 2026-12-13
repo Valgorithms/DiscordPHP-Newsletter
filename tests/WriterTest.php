@@ -94,6 +94,20 @@ final class WriterTest extends TestCase
         $this->assertStringContainsString('unless they ask for them', $this->prompts[0]);
     }
 
+    public function testTheWrittenNewsletterSaysEachThingOnce(): void
+    {
+        $stock = 'This change is now fully integrated into the game and should be visible to all players.';
+        $draft = "# Lamps and ladders\nKerosene lamps arrive in Civ13.\n\n## Lamps\nKerosene lamps burn fuel. {$stock}\n\n## Ladders\nDrop ladders deploy with a click. {$stock}\n\n## Power\nInverters link AC grids. {$stock}";
+        $writer = new Writer($this->fakeLlm(['- lamps', $draft, $draft]), 'Valithor');
+
+        $written = self::settle($writer->write($this->window(), $this->reports()));
+
+        $this->assertSame(['Kerosene lamps burn fuel.', 'Drop ladders deploy with a click.', 'Inverters link AC grids.'], array_column($written['draft']->sections, 'body'));
+        $this->assertStringContainsString('Remove a sentence that repeats the opening or another section', $this->prompts[2]);
+        $this->assertStringContainsString('Do not', $this->prompts[1]);
+        $this->assertStringContainsString('preview or summarize the sections', $this->prompts[1]);
+    }
+
     public function testComposeRetriesOnceThenFallsBackToTheTemplate(): void
     {
         $writer = new Writer($this->fakeLlm(['notes', 'not json', 'still not json']), 'Valithor', factCheck: false);
