@@ -223,7 +223,7 @@ final class Writer
         ];
 
         return $this->draftFrom($messages, 0.6)->then(
-            static fn(Draft $draft): array => ['draft' => $draft->withoutReferences(), 'fallback' => null],
+            static fn(Draft $draft): array => ['draft' => $draft->withoutReferences()->withoutRepeats(), 'fallback' => null],
             function (\Throwable $e) use ($window, $reports, $notes): array {
                 $this->logger->warning("The model could not write the newsletter, using the template draft: {$e->getMessage()}");
 
@@ -273,12 +273,15 @@ final class Writer
                 An explanation of what a change does or who it affects is supported only when the change details (a
                 description, changelog entry, linked issue or commit message) say it; keep those, and correct or remove
                 ones that go beyond them.
+                Remove a sentence that repeats the opening or another section (keep it where it is explained in full),
+                an opening that walks through the sections, and a stock closing sentence repeated across sections, such
+                as "This change is now fully integrated into the game and should be visible to all players".
                 Cut generic busy-day openings, hype, branch names, repeated details, pull request, issue and commit
                 numbers (owner/repo#123, #123), and any sentence that only says which pull requests carried the work. Keep supported facts, the section
                 structure and the author's voice; do not pad the corrected draft or publish raw error diagnostics.
                 Reply with ONLY the corrected newsletter, in exactly the same Markdown format.
                 PROMPT],
-        ], 0.1, false)->then(static fn(Draft $draft): Draft => $draft->withoutReferences());
+        ], 0.1, false)->then(static fn(Draft $draft): Draft => $draft->withoutReferences()->withoutRepeats());
     }
 
     /**
@@ -536,8 +539,8 @@ final class Writer
             Reply with only the newsletter, in this Markdown format and nothing before or after it:
 
             # A headline naming the edition's biggest change
-            An opening paragraph of two or three sentences that tells readers what this edition covers, leading with
-            the most useful concrete result.
+            An opening of one or two sentences that names the most useful concrete result and why it matters. Do not
+            preview or summarize the sections: each change is explained once, in its own section.
 
             ## The first project or theme
             One to three short paragraphs: what changed, how it affects the people who use it, and what is still in
@@ -573,6 +576,11 @@ final class Writer
               requests carried the work, such as "These changes were implemented through pull requests …".
             - Lead with a concrete result. Avoid generic openings such as "It has been a busy day",
               "productive Friday" or "a massive day of progress", and unsupported hype such as "seamless" or "robust".
+            - Say each fact once. A section never restates the opening or another section, and the opening never
+              walks through the sections ("The first is …, the second is …"). End a section when its explanation
+              ends: no stock closing sentence repeated across sections, such as "This change is now fully integrated
+              into the game and should be visible to all players". Say a change is live or available to everyone
+              only when a release or deployment is recorded.
             - Merge duplicate coverage across sources into one topic. Omit branch names and tooling details unless
               they directly change what readers can do. Mention a release only when a release is recorded.
             - Preserve attribution and status: reviewing or merging someone else's work is not writing it;
