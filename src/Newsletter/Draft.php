@@ -352,13 +352,15 @@ final class Draft
             if ($s['part'] !== 0 || $i === $lead || count($key) < 4) {
                 continue;
             }
-            $restriction = array_intersect($s['words'], self::NEGATIONS) !== [];
+            $negations = array_values(array_intersect($s['words'], self::NEGATIONS));
+            $restriction = $negations !== [];
             foreach ($sectionWords as $part => $words) {
                 // A restriction ("Players cannot retract the ladder …") is a preview only of a section sentence
                 // that states every word of it, not of one that shares its topic ("… cannot deploy the ladder …").
                 if ($restriction) {
                     foreach ($sentences as $t) {
-                        if ($t['part'] === $part && array_diff($key, $t['words']) === []) {
+                        // Every word of it, the negation included: "do not retract" is not "can retract".
+                        if ($t['part'] === $part && array_diff($key, $t['words']) === [] && array_diff($negations, $t['words']) === []) {
                             $drop[$i] = true;
                             break 2;
                         }
