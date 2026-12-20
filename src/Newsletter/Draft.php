@@ -486,6 +486,12 @@ final class Draft
         return array_slice($a, $end - $best + 1, $best);
     }
 
+    /** How many pull request, issue or commit references `$text` holds. */
+    public static function referenceCount(string $text): int
+    {
+        return (int) preg_match_all('/' . self::REFERENCE . '/i', $text);
+    }
+
     private static function stripReferences(string $text): string
     {
         if (! preg_match('/' . self::REFERENCE . '/i', $text)) {

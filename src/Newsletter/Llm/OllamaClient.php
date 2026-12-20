@@ -59,6 +59,7 @@ final class OllamaClient
      *                                      `null` (default) leaves it to the model.
      * @param string|null        $keepAlive How long Ollama keeps the model loaded after a reply, e.g. `30m`
      *                                      or `-1`; `null` leaves Ollama's default (Ollama-native mode only).
+     * @param int|null           $seed      Sampling seed, for reproducible evaluation runs (Ollama-native mode only).
      */
     public function __construct(
         private readonly string $baseUrl,
@@ -69,6 +70,7 @@ final class OllamaClient
         ?LoopInterface $loop = null,
         private readonly ?bool $think = null,
         private readonly ?string $keepAlive = null,
+        private readonly ?int $seed = null,
     ) {
         $this->openai = (bool) preg_match('#/v\d+/?$#', $this->baseUrl);
         $this->transport = $transport ?? self::browserTransport($this->timeout, $loop);
@@ -210,7 +212,7 @@ final class OllamaClient
             'messages' => $messages,
             'stream' => false,
             'format' => $format,
-            'options' => ['num_ctx' => $this->numCtx, 'temperature' => $temperature],
+            'options' => ['num_ctx' => $this->numCtx, 'temperature' => $temperature] + ($this->seed !== null ? ['seed' => $this->seed] : []),
         ];
         if ($this->think !== null) {
             $body['think'] = $this->think;

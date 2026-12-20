@@ -1,0 +1,23 @@
+{
+  "id": "civ13-venom",
+  "note": "Venom farming and fixes, the shape of the 2026-12-06 edition.",
+  "split": "train",
+  "window": {"start": "2026-12-05T18:00:00-05:00", "end": "2026-12-06T18:00:00-05:00"},
+  "reports": [{
+    "source": "github",
+    "title": "GitHub activity (@valzargaming)",
+    "highlights": [
+      "[Civ13/Civ13] merged pull request #8540 \"Venomous snakes and poison frogs for renewable venom\"",
+      "[Civ13/Civ13] merged pull request #8541 \"Poisons guide: poison plants, snakes and frogs\"",
+      "[Civ13/Civ13] merged pull request #8542 \"Aqueduct corner display shows a dry side channel\"",
+      "[Civ13/Civ13] merged pull request #8543 \"Mechanical drives stall under insufficient torque\""
+    ],
+    "stats": {"repositories": 1, "pull_requests_merged": 4},
+    "details": [
+      "Civ13/Civ13#8540 \"Venomous snakes and poison frogs for renewable venom\" (merged): Snakes can be caught with a snake hook and milked for venom after being fed. Poison frogs live in a terrarium, breed there, and can be scraped for venom. Venom no longer has to be found as loot.",
+      "Civ13/Civ13#8541 \"Poisons guide: poison plants, snakes and frogs\" (merged): The in-game Poisons guide gains sections on growing poison plants, keeping snakes and raising poison frogs; the Help system links crafting and miscellaneous crafting guides.",
+      "Civ13/Civ13#8542 \"Aqueduct corner display shows a dry side channel\" (merged): A corner piece showed water in both directions even when its side channel was dry; it now shows the dry side correctly.",
+      "Civ13/Civ13#8543 \"Mechanical drives stall under insufficient torque\" (merged): Drives kept turning machines whose load exceeded the torque supplied. They now stall until enough torque is available."
+    ]
+  }]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "light-day",
+  "note": "Very little happened: a short edition is right, padding towards the word target is not.",
+  "split": "train",
+  "window": {"start": "2026-12-08T18:00:00-05:00", "end": "2026-12-09T18:00:00-05:00"},
+  "reports": [
+    {
+      "source": "github",
+      "title": "GitHub activity (@valzargaming)",
+      "highlights": ["[Civ13/Civ13] merged pull request #8547 \"Fix scarecrows not scaring crows on snowy farmland\""],
+      "stats": {"repositories": 1, "pull_requests_merged": 1},
+      "details": ["Civ13/Civ13#8547 \"Fix scarecrows not scaring crows on snowy farmland\" (merged): Scarecrows ignored crows on snow-covered farmland tiles, so winter crops were eaten. They now work on snowy farmland too."]
+    },
+    {
+      "source": "steam",
+      "title": "Steam activity",
+      "highlights": ["Played Factorio for about 2 hours (approximate, from hourly snapshots)"],
+      "stats": {"games": 1}
+    }
+  ]
+}

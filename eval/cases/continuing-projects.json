@@ -1,0 +1,22 @@
+{
+  "id": "continuing-projects",
+  "note": "Earlier editions already introduced both projects: report only today's progress, in new words.",
+  "split": "test",
+  "window": {"start": "2026-11-27T18:00:00-05:00", "end": "2026-11-28T18:00:00-05:00"},
+  "previous": [
+    {"key": "2026-11-26", "date": "Thursday, November 26, 2026", "markdown": "# Power grid phase 5 brings transformers\nThe power grid project keeps growing: phase 5 adds step-up and step-down transformers, so long transmission lines lose less power.\n\n## DiscordPHP\nI started moving DiscordPHP's parts into namespaces that follow Discord's API routes, beginning with messages, attachments, reactions and embeds. Old class names keep working through aliases."}
+  ],
+  "reports": [{
+    "source": "github",
+    "title": "GitHub activity (@valzargaming)",
+    "highlights": [
+      "[discord-php/DiscordPHP] merged pull request #1507 \"Namespace the rest of the parts by the API routes they come from\"",
+      "[Civ13/Civ13] merged pull request #8551 \"Power grid phase 6: power electronics\""
+    ],
+    "stats": {"repositories": 2, "pull_requests_merged": 2},
+    "details": [
+      "discord-php/DiscordPHP#1507 \"Namespace the rest of the parts by the API routes they come from\" (merged): Moves the remaining 60 parts (threads, invites, webhooks, guild members, roles, application commands) under namespaces that follow Discord's API routes. Every old class name keeps working through an alias.",
+      "Civ13/Civ13#8551 \"Power grid phase 6: power electronics\" (merged): Adds solid-state rectifiers, inverters and HVDC converter stations; an HVDC link can join two AC grids that are not synchronised."
+    ]
+  }]
+}
