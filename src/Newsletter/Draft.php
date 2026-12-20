@@ -241,6 +241,12 @@ final class Draft
         'will', 'with', 'would', 'you', 'your',
     ];
 
+    /** Words that make a shared run a status phrase, the mark of a stock line. */
+    private const STATUS_WORDS = ['integrated', 'implemented', 'live', 'available', 'visible', 'merged', 'deployed', 'released', 'ready'];
+
+    /** Words that turn a statement into a different fact ("can" / "cannot"); "t" is what {@see words()} leaves of "can't". */
+    private const NEGATIONS = ['not', 'no', 'never', 'cannot', 'without', 't'];
+
     /** Words in a row two sentences must share to count as the same sentence pattern. */
     private const SHARED_RUN = 7;
 
@@ -283,17 +289,24 @@ final class Draft
             return $i;
         };
         $nearCopies = [];
+        $statusRuns = []; // pairs whose shared run is a status phrase ("…is now fully integrated…")
         foreach ($sentences as $i => $a) {
             foreach ($sentences as $j => $b) {
                 if ($j <= $i || $a['part'] === $b['part']) {
                     continue;
                 }
-                $run = self::sharedRun($a['words'], $b['words']);
-                if ($run < self::SHARED_RUN) {
+                $shared = self::sharedWords($a['words'], $b['words']);
+                if (count($shared) < self::SHARED_RUN) {
                     continue;
                 }
                 $group[$find($j)] = $find($i);
-                if ($run >= 0.6 * min(count($a['words']), count($b['words']))) {
+                if (array_intersect($shared, self::STATUS_WORDS) !== []) {
+                    $statusRuns[$i] = $statusRuns[$j] = true;
+                }
+                // A copy adds nothing: "deploy the ladder" and "retract the ladder" each add a fact, so neither is one.
+                $onlyA = array_diff(self::keyWords($a['words']), $b['words']);
+                $onlyB = array_diff(self::keyWords($b['words']), $a['words']);
+                if (count($shared) >= 0.6 * min(count($a['words']), count($b['words'])) && ($onlyA === [] || $onlyB === [])) {
                     $nearCopies[] = [$i, $j];
                 }
             }
@@ -304,8 +317,11 @@ final class Draft
             $members[$find($i)][] = $i;
         }
         foreach ($members as $ids) {
-            if (count(array_unique(array_map(static fn(int $i): int => $sentences[$i]['part'], $ids))) >= 3) {
-                $drop += array_fill_keys($ids, true); // a stock sentence
+            // A stock line recurs in three or more parts around a status phrase. A shared opening alone
+            // ("Players can now click on the landing tile to …") can end in a different fact each time.
+            $stock = array_filter($ids, static fn(int $i): bool => isset($statusRuns[$i]));
+            if (count(array_unique(array_map(static fn(int $i): int => $sentences[$i]['part'], $stock))) >= 3) {
+                $drop += array_fill_keys($stock, true);
             }
         }
         foreach ($nearCopies as [$i, $j]) {
@@ -317,9 +333,11 @@ final class Draft
         // Opening sentences that preview a section. The first is the edition's lead, which names the main change.
         $lead = array_key_first(array_filter($sentences, static fn(array $s): bool => $s['part'] === 0));
         $sectionWords = [];
+        $sectionNegations = [];
         foreach ($sentences as $s) {
             if ($s['part'] > 0) {
                 $sectionWords[$s['part']] = array_merge($sectionWords[$s['part']] ?? [], self::keyWords($s['words']));
+                $sectionNegations[$s['part']] = array_merge($sectionNegations[$s['part']] ?? [], array_intersect($s['words'], self::NEGATIONS));
             }
         }
         foreach ($sentences as $i => $s) {
@@ -327,7 +345,11 @@ final class Draft
             if ($s['part'] !== 0 || $i === $lead || count($key) < 4) {
                 continue;
             }
-            foreach ($sectionWords as $words) {
+            foreach ($sectionWords as $part => $words) {
+                // "Players cannot retract the ladder" is not a preview of a section that never says "cannot".
+                if (array_diff(array_intersect($s['words'], self::NEGATIONS), $sectionNegations[$part] ?? []) !== []) {
+                    continue;
+                }
                 if (count(array_intersect($key, $words)) >= 0.6 * count($key)) {
                     $drop[$i] = true;
                     break;
@@ -397,22 +419,25 @@ final class Draft
      * @param list<string> $a
      * @param list<string> $b
      *
-     * @return int The longest run of words both sentences have in the same order.
+     * @return list<string> The longest run of words both sentences have in the same order.
      */
-    private static function sharedRun(array $a, array $b): int
+    private static function sharedWords(array $a, array $b): array
     {
         $best = 0;
+        $end = 0;
         $previous = array_fill(0, count($b) + 1, 0);
-        foreach ($a as $wordA) {
+        foreach ($a as $i => $wordA) {
             $current = [0];
             foreach ($b as $j => $wordB) {
                 $current[$j + 1] = $wordA === $wordB ? $previous[$j] + 1 : 0;
-                $best = max($best, $current[$j + 1]);
+                if ($current[$j + 1] > $best) {
+                    [$best, $end] = [$current[$j + 1], $i];
+                }
             }
             $previous = $current;
         }
 
-        return $best;
+        return array_slice($a, $end - $best + 1, $best);
     }
 
     /** How many pull request, issue or commit references `$text` holds. */
