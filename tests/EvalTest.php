@@ -23,7 +23,7 @@ final class EvalTest extends TestCase
 {
     private function case(string $id = 'lamps'): EvalCase
     {
-        return EvalCase::fromArray(json_decode((string) file_get_contents(dirname(__DIR__) . '/eval/cases/civ13-lamps-nanoui.json'), true) + ['id' => $id]);
+        return EvalCase::fromArray(['id' => $id] + json_decode((string) file_get_contents(dirname(__DIR__) . '/eval/cases/civ13-lamps-nanoui.json'), true));
     }
 
     public function testEveryCommittedCaseLoads(): void
@@ -97,12 +97,16 @@ final class EvalTest extends TestCase
         $proposed = Draft::fromMarkdown("# Inventory focus proposal\nI opened a pull request that proposes keeping inventory focus after closing the crafting panel in FrontierSystems; Civ13 ovens now accept charcoal, and a DiscordPHP contribution got a review.");
 
         $grader = new Grader();
-        $this->assertSame(0.0, $grader->grade($case, $done, $done, null, 1200)['checks']['open_as_done']['score']);
+        // Two open pull requests: the owner's inventory change, and a contributor's soundboard change the owner reviewed.
+        $this->assertSame(0.5, $grader->grade($case, $done, $done, null, 1200)['checks']['open_as_done']['score']);
+        $reviewedAsDone = Draft::fromMarkdown("# Soundboard sounds\nI merged the guild soundboard sound repository for DiscordPHP, and Civ13 ovens accept charcoal.");
+        $this->assertStringContainsString('soundboard', $grader->grade($case, $reviewedAsDone, $reviewedAsDone, null, 1200)['checks']['open_as_done']['detail']);
         $ensures = Draft::fromMarkdown("# Focus\nA recent update ensures that the inventory retains keyboard focus after the crafting panel is closed.");
-        $this->assertSame(0.0, $grader->grade($case, $ensures, $ensures, null, 1200)['checks']['open_as_done']['score'], 'from round 1');
+        $this->assertSame(0.5, $grader->grade($case, $ensures, $ensures, null, 1200)['checks']['open_as_done']['score'], 'from round 1');
         $twice = Draft::fromMarkdown("# Ovens\nCiv13 ovens take charcoal.\n\n## Expanded Crafting Materials\nA recent update allows bakers' ovens to accept charcoal in addition to burning wood, giving players more fuel options.\n\n## Civ13: Expanded Crafting Materials\nThe update to bakers' ovens to accept charcoal in addition to wood gives players more fuel options for crafting.");
         $this->assertLessThan(1, $grader->grade($case, $twice, $twice, null, 1200)['checks']['duplication']['score'], 'the same change in two sections');
         $this->assertSame(1.0, $grader->grade($case, $proposed, $proposed, null, 1200)['checks']['open_as_done']['score']);
+        $this->assertLessThan(1, $grader->grade($case, $reviewedAsDone, $reviewedAsDone, null, 1200)['checks']['open_as_done']['score'], 'the reviewed open pull request written up as merged fails');
     }
 
     public function testAReleaseRecordedMayBeCalledReleased(): void
@@ -111,6 +115,21 @@ final class EvalTest extends TestCase
         $draft = Draft::fromMarkdown("# DiscordPHP v10.72.1 ends the wmic warnings\nDiscordPHP v10.72.1 is released and live: Windows bots no longer print wmic warnings at startup.");
 
         $this->assertSame(1.0, (new Grader())->grade($case, $draft, $draft, null, 1200)['checks']['unsupported_status']['score']);
+    }
+
+    public function testAReleaseOnlySupportsLiveClaimsAboutItsOwnProject(): void
+    {
+        $case = EvalCase::fromArray(json_decode((string) file_get_contents(dirname(__DIR__) . '/eval/cases/discordphp-release.json'), true));
+        $reports = array_map(static fn($r) => $r->toArray(), $case->reports);
+        $reports[0]['highlights'][] = '[Civ13/Civ13] merged pull request #8562 "Add kerosene and gas lamps"';
+        $mixed = EvalCase::fromArray(['id' => 'mixed', 'window' => $case->window->toArray(), 'reports' => $reports]);
+        $grader = new Grader();
+
+        $civ13Live = Draft::fromMarkdown("# Two updates\nDiscordPHP v10.72.1 is out.\n\n## Civ13 lighting\nKerosene and gas lamps are now live for every player.");
+        $discordLive = Draft::fromMarkdown("# DiscordPHP v10.72.1\nDiscordPHP v10.72.1 is now live.\n\n## Civ13 lighting\nKerosene and gas lamps were merged.");
+
+        $this->assertSame(0.0, $grader->grade($mixed, $civ13Live, $civ13Live, null, 1200)['checks']['unsupported_status']['score']);
+        $this->assertSame(1.0, $grader->grade($mixed, $discordLive, $discordLive, null, 1200)['checks']['unsupported_status']['score']);
     }
 
     public function testAFallbackDraftScoresZero(): void
@@ -133,6 +152,8 @@ final class EvalTest extends TestCase
         $results = self::settle($runner->run([$this->case('a'), $this->case('b')], 2));
 
         $this->assertSame([1, 1, 2, 2], $seeds);
+        $this->assertSame(['a#1', 'b#1', 'a#2', 'b#2'], array_map(static fn(array $r): string => "{$r['case']}#{$r['seed']}", $results));
+        $this->assertSame($results[0]['draft'], Draft::fromArray($results[0]['draft_data'])->toMarkdown(), 'the structure is saved for regrading');
         $this->assertCount(4, $results);
         $this->assertLessThan(1, $results[0]['checks']['duplication']['score'], 'scored before the cleanup removed the repeats');
         $this->assertStringNotContainsString('fully integrated', $results[0]['draft']);
@@ -151,6 +172,12 @@ final class EvalTest extends TestCase
         $this->assertSame('keep', $better['verdict']);
         $this->assertSame(['revert', 'train improved but test did not: likely overfitting'], [$overfit['verdict'], $overfit['reason']]);
         $this->assertSame('revert', $worse['verdict']);
+
+        $missing = Runner::compare($baseline, array_slice($run(['a#1' => 0.9, 'b#1' => 0.9, 'c#1' => 0.9, 't-d#1' => 0.9, 't-e#1' => 0.9, 't-f#1' => 0.9]), 1));
+        $this->assertSame('incomplete', $missing['verdict'], 'a case left out of the candidate');
+        $one = static fn(array $scores): array => $run($scores);
+        $single = Runner::compare($one(['a#1' => 0.5, 't-d#1' => 0.5]), $one(['a#1' => 0.51, 't-d#1' => 0.51]));
+        $this->assertSame('insufficient', $single['verdict'], 'one pair per split has no measurable noise');
     }
 
     public function testTurnsStoredEditionsIntoCases(): void
@@ -163,6 +190,9 @@ final class EvalTest extends TestCase
                     'reports' => [['source' => 'github', 'title' => 'GitHub', 'highlights' => ['[Civ13/Civ13] merged pull request #1 "Lamps"']]],
                     'history' => [['at' => 'x', 'instructions' => 'Do not repeat the lamps in the opening']]],
                 '2026-12-01' => ['key' => '2026-12-01', 'status' => 'posted', 'window' => $window], // no reports kept: skipped
+                // Posted before the published archive existed: still earlier history for the 12-13 case.
+                '2026-11-30' => ['key' => '2026-11-30', 'status' => 'posted', 'window' => $window, 'created_at' => '2026-11-30T18:00:00-05:00',
+                    'draft' => ['headline' => 'Older edition', 'intro' => 'Before the archive.', 'sections' => [], 'signoff' => '']],
             ],
         ];
 
@@ -171,6 +201,7 @@ final class EvalTest extends TestCase
         $this->assertCount(1, $cases);
         $this->assertSame(['Do not repeat the lamps in the opening'], $cases[0]->feedback);
         $this->assertSame('# Earlier', $cases[0]->previous[0]['markdown']);
+        $this->assertSame(['2026-12-12', '2026-11-30'], array_column($cases[0]->previous, 'key'), 'legacy posted editions count as earlier history too');
         $this->assertEquals($cases[0], EvalCase::fromArray($cases[0]->toArray()));
     }
 }

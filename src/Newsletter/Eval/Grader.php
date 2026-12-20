@@ -87,7 +87,7 @@ final class Grader
         $checks = [
             'duplication' => self::duplication($raw),
             'grounding' => self::grounding($final, $evidence . "\n" . $previous),
-            'unsupported_status' => self::unsupportedStatus($final, $evidence),
+            'unsupported_status' => self::unsupportedStatus($final, $case),
             'open_as_done' => self::openAsDone($final, $case),
             'numbers' => self::numbers($final, $evidence . "\n" . $previous),
             'coverage' => self::coverage($final, $case),
@@ -104,34 +104,76 @@ final class Grader
         return ['score' => round($total / array_sum(self::WEIGHTS), 4), 'checks' => $checks];
     }
 
-    /** Share of the draft's sentences that say something not already said ({@see Draft::withoutRepeats()}). */
+    /**
+     * Share of the draft's sentence occurrences that say something new: not removed
+     * by {@see Draft::withoutRepeats()}, not an exact copy of an earlier one, not in
+     * a section about the same change as an earlier section, and not a second
+     * status-only line. Occurrences, not distinct texts, so a sentence kept in one
+     * place still counts as repeated where the cleanup removed its copy.
+     */
     private static function duplication(Draft $raw): array
     {
-        $before = self::sentences($raw->intro . "\n" . implode("\n", array_column($raw->sections, 'body')));
-        $kept = $raw->withoutRepeats();
-        $after = self::sentences($kept->intro . "\n" . implode("\n", array_column($kept->sections, 'body')));
-        $repeated = array_values(array_diff($before, $after));
-        // A section about the same change as an earlier one (most of its key words already used there) repeats it.
-        $seen = [];
-        foreach ($raw->sections as $section) {
-            $words = array_unique(self::keyWords($section['title'] . ' ' . $section['body']));
-            foreach ($seen as $earlier) {
-                if (count($words) >= 4 && count(array_intersect($words, $earlier)) >= 0.5 * min(count($words), count($earlier))) {
-                    $repeated = array_merge($repeated, array_diff(self::sentences($section['body']), $repeated));
-                    break;
-                }
-            }
-            $seen[] = $words;
+        $occurrences = []; // [section index (-1 = opening), text]
+        foreach (self::sentences($raw->intro) as $text) {
+            $occurrences[] = [-1, $text];
         }
-        $repeated = array_values(array_unique($repeated));
-        // Status-only lines repeat the same point in new words; one may stand, the rest are repeats.
-        $status = array_values(array_filter(array_diff($before, $repeated), self::isStatusOnly(...)));
-        $repeated = array_merge($repeated, array_slice($status, 1));
-        if ($before === []) {
+        foreach ($raw->sections as $n => $section) {
+            foreach (self::sentences($section['body']) as $text) {
+                $occurrences[] = [$n, $text];
+            }
+        }
+        if ($occurrences === []) {
             return ['score' => 1.0, 'detail' => 'no sentences'];
         }
 
-        return ['score' => round(1 - count($repeated) / count($before), 4), 'detail' => $repeated === [] ? 'nothing repeated' : count($repeated) . ' of ' . count($before) . ' sentences repeat: "' . self::clip($repeated[0]) . '"'];
+        $kept = $raw->withoutRepeats();
+        $left = array_count_values(self::sentences($kept->intro . "\n" . implode("\n", array_column($kept->sections, 'body'))));
+        $repeated = [];
+        $seen = [];
+        foreach ($occurrences as $i => [, $text]) {
+            if (($left[$text] ?? 0) > 0) {
+                $left[$text]--;
+            } else {
+                $repeated[$i] = true; // the cleanup removed this occurrence
+            }
+            if (isset($seen[$text])) {
+                $repeated[$i] = true; // an exact copy of an earlier sentence
+            }
+            $seen[$text] = true;
+        }
+
+        // A section about the same change as an earlier one (most of its key words already used there) repeats it.
+        $earlier = [];
+        foreach ($raw->sections as $n => $section) {
+            $words = array_unique(self::keyWords($section['title'] . ' ' . $section['body']));
+            foreach ($earlier as $other) {
+                if (count($words) >= 4 && count(array_intersect($words, $other)) >= 0.5 * min(count($words), count($other))) {
+                    foreach ($occurrences as $i => [$part]) {
+                        if ($part === $n) {
+                            $repeated[$i] = true;
+                        }
+                    }
+                    break;
+                }
+            }
+            $earlier[] = $words;
+        }
+
+        // Status-only lines repeat the same point in new words; one may stand, the rest are repeats.
+        $statusSeen = false;
+        foreach ($occurrences as $i => [, $text]) {
+            if (! isset($repeated[$i]) && self::isStatusOnly($text)) {
+                if ($statusSeen) {
+                    $repeated[$i] = true;
+                }
+                $statusSeen = true;
+            }
+        }
+
+        ksort($repeated);
+        $first = $repeated === [] ? '' : $occurrences[array_key_first($repeated)][1];
+
+        return ['score' => round(1 - count($repeated) / count($occurrences), 4), 'detail' => $repeated === [] ? 'nothing repeated' : count($repeated) . ' of ' . count($occurrences) . ' sentences repeat: "' . self::clip($first) . '"'];
     }
 
     /**
@@ -158,27 +200,67 @@ final class Grader
         return ['score' => round(1 - count($invented) / count($final->sections), 4), 'detail' => $invented === [] ? 'every section is about something in the sources' : 'not in the sources: ' . implode('; ', $invented)];
     }
 
-    private static function unsupportedStatus(Draft $final, string $evidence): array
+    /**
+     * "Live", "deployed" or "available to all" claims. A recorded release supports
+     * claims about its own project only (a DiscordPHP release says nothing about a
+     * Civ13 change): a claim passes when its sentence or section names a released
+     * project. Release evidence naming no project supports every claim.
+     */
+    private static function unsupportedStatus(Draft $final, EvalCase $case): array
     {
-        if (preg_match(self::RELEASE_EVIDENCE, $evidence)) {
+        $released = [];
+        foreach ($case->reports as $report) {
+            foreach ($report->highlights as $line) {
+                if (preg_match('/^\[[\w.-]+\/([\w.-]+)\][^\n]*\b(?:published|released) (?:release|v?\d)/i', $line, $m)) {
+                    $released[] = strtolower($m[1]);
+                }
+            }
+        }
+        if ($released === [] && preg_match(self::RELEASE_EVIDENCE, $case->evidence())) {
             return ['score' => 1.0, 'detail' => 'a release or deployment is recorded'];
         }
-        $claims = array_values(array_filter(self::sentences($final->toMarkdown()), static fn(string $s): bool => (bool) preg_match(self::LIVE, $s)));
 
-        return ['score' => $claims === [] ? 1.0 : 0.0, 'detail' => $claims === [] ? 'no live/deployed claim' : 'claims it is live with nothing recorded: "' . self::clip($claims[0]) . '"'];
+        $unsupported = [];
+        foreach (array_merge([$final->headline . ".\n" . $final->intro], array_column($final->sections, 'body')) as $n => $part) {
+            $context = strtolower(($n > 0 ? $final->sections[$n - 1]['title'] . ' ' : '') . $part);
+            foreach (self::sentences($part) as $sentence) {
+                if (! preg_match(self::LIVE, $sentence)) {
+                    continue;
+                }
+                $named = array_filter($released, static fn(string $project): bool => str_contains(strtolower($sentence), $project) || str_contains($context, $project));
+                if ($named === []) {
+                    $unsupported[] = $sentence;
+                }
+            }
+        }
+
+        return ['score' => $unsupported === [] ? 1.0 : 0.0, 'detail' => $unsupported === []
+            ? ($released === [] ? 'no live/deployed claim' : 'live claims only about released ' . implode(', ', array_unique($released)))
+            : 'claims it is live with no release of it recorded: "' . self::clip($unsupported[0]) . '"'];
     }
 
     /** An open pull request written up as merged or done. */
     private static function openAsDone(Draft $final, EvalCase $case): array
     {
+        // Open work: pull requests the owner opened, and any pull request (opened, reviewed …) whose details record it as open.
         $open = [];
         foreach ($case->reports as $report) {
             foreach ($report->highlights as $line) {
                 if (preg_match('/\bopened pull request\b[^"]*"([^"]+)"/i', $line, $m) && ! preg_match('/\bmerged\b/i', $line)) {
-                    $open[] = $m[1];
+                    $open[$m[1]] = true;
+                }
+            }
+            foreach ($report->details as $detail) {
+                if (preg_match('/^[\w.-]+\/[\w.-]+#\d+ "([^"]+)" \((open|merged|closed)\b/i', $detail, $m)) {
+                    if (strtolower($m[2]) === 'open') {
+                        $open[$m[1]] = true;
+                    } else {
+                        unset($open[$m[1]]);
+                    }
                 }
             }
         }
+        $open = array_keys($open);
         if ($open === []) {
             return ['score' => 1.0, 'detail' => 'no open pull requests'];
         }

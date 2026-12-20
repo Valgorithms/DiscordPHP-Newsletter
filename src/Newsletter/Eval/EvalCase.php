@@ -13,7 +13,9 @@ declare(strict_types=1);
 
 namespace Newsletter\Eval;
 
+use Newsletter\Draft;
 use Newsletter\Sources\SourceReport;
+use Newsletter\StateStore;
 use Newsletter\Window;
 
 /**
@@ -101,7 +103,24 @@ final class EvalCase
      */
     public static function fromState(array $state, int $history = 5): array
     {
+        // What StateStore::publishedEditions() gives the writer: posted editions rebuilt from `editions`
+        // (for those posted before the `published` archive existed), overlaid by the archive.
         $published = [];
+        foreach ((array) ($state['editions'] ?? []) as $edition) {
+            if (is_array($edition) && ($edition['status'] ?? null) === StateStore::STATUS_POSTED && isset($edition['key'], $edition['draft'])) {
+                try {
+                    $markdown = Draft::fromArray((array) $edition['draft'])->toMarkdown();
+                } catch (\InvalidArgumentException) {
+                    continue;
+                }
+                $published[$edition['key']] = [
+                    'key' => (string) $edition['key'],
+                    'date' => (string) $edition['key'],
+                    'markdown' => $markdown,
+                    'posted_at' => (string) ($edition['posted_at'] ?? $edition['updated_at'] ?? $edition['created_at'] ?? ''),
+                ];
+            }
+        }
         foreach ((array) ($state['published'] ?? []) as $entry) {
             if (is_array($entry) && isset($entry['key'])) {
                 $published[$entry['key']] = $entry;

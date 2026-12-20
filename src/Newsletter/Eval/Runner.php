@@ -91,6 +91,9 @@ final class Runner
                     'checks' => $graded['checks'],
                     'draft' => $final->toMarkdown(),
                     'raw' => $raw->toMarkdown(),
+                    // Markdown drops an untitled section's heading, so the structure is kept for regrading.
+                    'draft_data' => $final->toArray(),
+                    'raw_data' => $raw->toArray(),
                     'fallback' => $written['fallback'],
                 ];
             },
@@ -134,6 +137,10 @@ final class Runner
      * improves both train and test beyond noise; revert when train improves but
      * test does not (overfitting), or when either drops.
      *
+     * Both runs must hold the same case, seed and split for every result, and each
+     * split at least two pairs (one pair has no measurable noise): otherwise the
+     * verdict is `incomplete` or `insufficient`, never `keep`.
+     *
      * @param list<array<string, mixed>> $baseline
      * @param list<array<string, mixed>> $candidate
      *
@@ -141,16 +148,29 @@ final class Runner
      */
     public static function compare(array $baseline, array $candidate): array
     {
-        $before = [];
-        foreach ($baseline as $r) {
-            $before[$r['case'] . '#' . $r['seed']] = $r;
+        $index = static function (array $results): array {
+            $out = [];
+            foreach ($results as $r) {
+                $out[$r['case'] . '#' . $r['seed']] = $r;
+            }
+
+            return $out;
+        };
+        [$before, $after] = [$index($baseline), $index($candidate)];
+        $missing = array_merge(array_diff_key($before, $after), array_diff_key($after, $before));
+        $moved = array_filter(array_intersect_key($after, $before), static fn(array $r, string $key): bool => $r['split'] !== $before[$key]['split'], ARRAY_FILTER_USE_BOTH);
+        if ($missing !== [] || $moved !== [] || count($before) !== count($baseline) || count($after) !== count($candidate)) {
+            $why = $missing !== [] ? 'only one run has ' . implode(', ', array_keys($missing))
+                : ($moved !== [] ? 'the split changed for ' . implode(', ', array_keys($moved)) : 'a case and seed appears twice');
+
+            return ['splits' => [], 'verdict' => 'incomplete', 'reason' => "the runs do not hold the same results: {$why}"];
         }
+
         $splits = [];
         foreach (['train', 'test'] as $split) {
             $deltas = [];
-            foreach ($candidate as $r) {
-                $key = $r['case'] . '#' . $r['seed'];
-                if ($r['split'] === $split && isset($before[$key])) {
+            foreach ($after as $key => $r) {
+                if ($r['split'] === $split) {
                     $deltas[] = (float) $r['score'] - (float) $before[$key]['score'];
                 }
             }
@@ -158,10 +178,14 @@ final class Runner
                 $splits[$split] = ['n' => count($deltas), 'delta' => round(self::mean($deltas), 4), 'ci95' => round(1.96 * self::stderr($deltas), 4)];
             }
         }
+        $short = array_keys(array_filter(['train' => $splits['train'] ?? null, 'test' => $splits['test'] ?? null], static fn(?array $s): bool => $s === null || $s['n'] < 2));
+        if ($short !== []) {
+            return ['splits' => $splits, 'verdict' => 'insufficient', 'reason' => implode(' and ', $short) . ' need at least two case/seed pairs to measure noise: add repeats or cases'];
+        }
 
-        $up = static fn(?array $s): bool => $s !== null && $s['delta'] > $s['ci95'] && $s['delta'] > 0;
-        $down = static fn(?array $s): bool => $s !== null && $s['delta'] < -$s['ci95'] && $s['delta'] < 0;
-        [$train, $test] = [$splits['train'] ?? null, $splits['test'] ?? null];
+        $up = static fn(array $s): bool => $s['delta'] > 0 && $s['delta'] > $s['ci95'];
+        $down = static fn(array $s): bool => $s['delta'] < 0 && -$s['delta'] > $s['ci95'];
+        [$train, $test] = [$splits['train'], $splits['test']];
         [$verdict, $reason] = match (true) {
             $down($train) || $down($test) => ['revert', 'a split got worse'],
             $up($train) && $up($test) => ['keep', 'train and test both improved beyond noise'],

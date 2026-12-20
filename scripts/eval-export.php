@@ -34,9 +34,18 @@ if (! is_file($state)) {
 }
 
 $cases = EvalCase::fromState(json_decode((string) file_get_contents($state), true, 512, JSON_THROW_ON_ERROR));
-@mkdir($out, 0o775, true);
-foreach ($cases as $case) {
-    file_put_contents("{$out}/{$case->id}.json", json_encode($case->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
+if (! is_dir($out) && ! @mkdir($out, 0o775, true) && ! is_dir($out)) {
+    fwrite(STDERR, "Could not create {$out}.\n");
+    exit(1);
 }
-$splits = array_count_values(array_map(static fn(EvalCase $c): string => $c->split(), $cases));
-printf("Exported %d case(s) to %s (train %d, test %d).\n", count($cases), $out, $splits['train'] ?? 0, $splits['test'] ?? 0);
+$written = [];
+foreach ($cases as $case) {
+    $path = "{$out}/{$case->id}.json";
+    if (@file_put_contents($path, json_encode($case->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n") === false) {
+        fwrite(STDERR, "Could not write {$path}.\n");
+        exit(1);
+    }
+    $written[] = $case;
+}
+$splits = array_count_values(array_map(static fn(EvalCase $c): string => $c->split(), $written));
+printf("Exported %d case(s) to %s (train %d, test %d).\n", count($written), $out, $splits['train'] ?? 0, $splits['test'] ?? 0);

@@ -36,10 +36,19 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 $options = getopt('', ['url:', 'model:', 'cases:', 'repeats:', 'split:', 'only:', 'words:', 'num-ctx:', 'timeout:', 'author:', 'label:', 'output:']);
 $url = (string) ($options['url'] ?? '');
 $model = (string) ($options['model'] ?? '');
-$host = (string) (parse_url($url, PHP_URL_HOST) ?? '');
-$local = in_array($host, ['localhost', '127.0.0.1', '[::1]', '::1'], true) || preg_match('/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/', $host) || ! str_contains($host, '.');
+$host = trim((string) (parse_url($url, PHP_URL_HOST) ?? ''), '[]');
+$isIp = filter_var($host, FILTER_VALIDATE_IP) !== false;
+// Loopback, a private IPv4 address (checked as an address, so "10.gpu.example.org" is not one),
+// or a single-label LAN name such as X16. Real cases are sent to this host.
+$local = in_array($host, ['localhost', '127.0.0.1', '::1'], true)
+    || ($isIp && filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false && preg_match('/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/', $host))
+    || (! $isIp && $host !== '' && ! str_contains($host, '.'));
 if ($model === '' || $url === '' || ! $local) {
     fwrite(STDERR, "Usage: php scripts/eval-run.php --url=http://localhost:11434 --model=MODEL [--label=NAME] [--repeats=N] [--split=train|test|all]\nOnly a local or private-network Ollama is allowed: the newsletter is written by your own model.\n");
+    exit(2);
+}
+if (preg_match('#/v\d+/?$#', (string) parse_url($url, PHP_URL_PATH))) {
+    fwrite(STDERR, "Use Ollama's native URL (http://host:11434), not /v1: only the native API takes the seed, num_ctx and keep_alive the evaluation relies on.\n");
     exit(2);
 }
 
@@ -99,8 +108,12 @@ $runner->run($cases, $repeats)->then(function (array $results) use ($output, $la
         'summary' => Runner::summarize($results),
         'results' => $results,
     ];
-    @mkdir(dirname($output), 0o775, true);
-    file_put_contents($output, json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
+    if (! is_dir(dirname($output)) && ! @mkdir(dirname($output), 0o775, true) && ! is_dir(dirname($output))) {
+        throw new RuntimeException('Could not create ' . dirname($output));
+    }
+    if (@file_put_contents($output, json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n") === false) {
+        throw new RuntimeException("Could not save the report to {$output}");
+    }
 
     foreach ($results as $r) {
         printf("%-24s seed %d %-5s %.3f  %s\n", $r['case'], $r['seed'], $r['split'], $r['score'], implode('; ', array_map(
@@ -113,7 +126,8 @@ $runner->run($cases, $repeats)->then(function (array $results) use ($output, $la
         printf("%-5s n=%d mean %.3f ± %.3f (stderr)\n", $split, $s['n'], $s['mean'], $s['stderr']);
     }
     printf("Saved %s (%.1f min)\n", $output, $report['minutes']);
-}, function (Throwable $e) use (&$exit): void {
+})->then(null, function (Throwable $e) use (&$exit): void {
+    // Also catches a failure inside the callback above, such as an unwritable report.
     fwrite(STDERR, "Evaluation failed: {$e->getMessage()}\n");
     $exit = 1;
 });
