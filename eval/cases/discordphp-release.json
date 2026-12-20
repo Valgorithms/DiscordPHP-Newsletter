@@ -1,0 +1,30 @@
+{
+  "id": "discordphp-release",
+  "note": "A recorded release (so 'released' is supported), and the same change in GitHub and Discord activity (say it once).",
+  "split": "test",
+  "window": {"start": "2026-11-11T18:00:00-05:00", "end": "2026-11-12T18:00:00-05:00"},
+  "reports": [
+    {
+      "source": "github",
+      "title": "GitHub activity (@valzargaming)",
+      "highlights": [
+        "[discord-php/DiscordPHP] merged pull request #1568 \"Stop wmic DNS lookup warnings on recent Windows\"",
+        "[discord-php/DiscordPHP] published release v10.72.1"
+      ],
+      "stats": {"repositories": 1, "pull_requests_merged": 1},
+      "details": [
+        "discord-php/DiscordPHP#1568 \"Stop wmic DNS lookup warnings on recent Windows\" (merged): Recent Windows no longer ships wmic, so every bot printed \"'wmic' is not recognized\" and a PHP deprecation at startup, three times. DiscordPHP now reads the nameservers through PowerShell and passes one nameserver to its gateway and HTTP connectors, so the warnings are gone.",
+        "Release v10.72.1: contains #1568."
+      ]
+    },
+    {
+      "source": "discord",
+      "title": "Discord activity (servers I manage)",
+      "highlights": [
+        "[DiscordPHP #announcements] said: \"v10.72.1 is out: no more wmic warnings on Windows 11 at startup.\"",
+        "[DiscordPHP #help] sent 6 messages"
+      ],
+      "stats": {"messages_sent": 7}
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "open-work",
+  "note": "An open pull request and a review of someone else's: neither is done work by the owner.",
+  "split": "train",
+  "window": {"start": "2026-12-01T18:00:00-05:00", "end": "2026-12-02T18:00:00-05:00"},
+  "reports": [{
+    "source": "github",
+    "title": "GitHub activity (@valzargaming)",
+    "highlights": [
+      "[Valgorithms/FrontierSystems] opened pull request #42 \"Keep inventory focus after closing the crafting panel\"",
+      "[discord-php/DiscordPHP] reviewed pull request #1571 \"Add soundboard sound repository\" by a contributor (changes requested)",
+      "[Civ13/Civ13] merged pull request #8530 \"Bakers' ovens accept charcoal\""
+    ],
+    "stats": {"repositories": 3, "pull_requests_opened": 1, "reviews": 1, "pull_requests_merged": 1},
+    "details": [
+      "Valgorithms/FrontierSystems#42 \"Keep inventory focus after closing the crafting panel\" (open): After closing the crafting panel, keyboard focus is lost and the inventory ignores hotkeys until clicked. This proposes returning focus to the inventory when the panel closes.",
+      "discord-php/DiscordPHP#1571 \"Add soundboard sound repository\" (open, by a contributor): Adds a repository for guild soundboard sounds. Review requested changes: the endpoints are missing the guild id.",
+      "Civ13/Civ13#8530 \"Bakers' ovens accept charcoal\" (merged): Ovens only burned wood; they now also accept charcoal."
+    ]
+  }]
+}

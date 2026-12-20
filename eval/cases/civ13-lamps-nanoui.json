@@ -1,0 +1,25 @@
+{
+  "id": "civ13-lamps-nanoui",
+  "note": "Five merged Civ13 changes, the shape of the 2026-12-13 edition. No release recorded: nothing may be called live.",
+  "split": "train",
+  "window": {"start": "2026-12-12T18:00:00-05:00", "end": "2026-12-13T18:00:00-05:00"},
+  "reports": [{
+    "source": "github",
+    "title": "GitHub activity (@valzargaming)",
+    "highlights": [
+      "[Civ13/Civ13] merged pull request #8561 \"NanoUI: skip redundant refresh payloads\"",
+      "[Civ13/Civ13] merged pull request #8562 \"Add 19th-century light fixtures: kerosene and gas lamps\"",
+      "[Civ13/Civ13] merged pull request #8563 \"Fire escape: click the landing tile to deploy or retract the drop ladder\"",
+      "[Civ13/Civ13] merged pull request #8564 \"Text review: list new or modified player-facing strings\"",
+      "[Civ13/Civ13] merged pull request #8565 \"Power grid phase 6: power electronics\""
+    ],
+    "stats": {"repositories": 1, "pull_requests_merged": 5},
+    "details": [
+      "Civ13/Civ13#8561 \"NanoUI: skip redundant refresh payloads\" (merged): NanoUI pushed the full JSON state to the client on every refresh even when nothing had changed. It now keeps an MD5 hash of the last update sent to each client and skips the push when the hash matches, which cuts traffic for clients with many open windows.",
+      "Civ13/Civ13#8562 \"Add 19th-century light fixtures: kerosene and gas lamps\" (merged): Adds kerosene wall lamps, kerosene table lamps and gas street lamps, unlocked by the Factories research. Kerosene lamps burn kerosene from a refillable reservoir; gas lamps must be connected to a gas main.",
+      "Civ13/Civ13#8563 \"Fire escape: click the landing tile to deploy or retract the drop ladder\" (merged): The drop ladder could only be lowered with the HUD Down button. Clicking the landing tile now deploys or retracts it, and examining the landing explains how. The HUD button still works.",
+      "Civ13/Civ13#8564 \"Text review: list new or modified player-facing strings\" (merged): The text review step now lists every new or changed player-facing string in a pull request, so authors and reviewers can check wording before merge.",
+      "Civ13/Civ13#8565 \"Power grid phase 6: power electronics\" (merged): Adds solid-state rectifiers, inverters and HVDC converter stations. An HVDC link can join two AC grids that are not synchronised. Requires the Power Electronics research."
+    ]
+  }]
+}

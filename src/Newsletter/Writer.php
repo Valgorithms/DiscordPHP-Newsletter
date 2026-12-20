@@ -63,6 +63,15 @@ final class Writer
      * @param int    $words     Rough target length of the whole newsletter.
      * @param bool   $factCheck Whether to run the {@see review()} pass.
      */
+    /**
+     * The last draft the model wrote or checked, before {@see Draft::withoutReferences()}
+     * and {@see Draft::withoutRepeats()} cleaned it: what the evaluation harness
+     * scores, so the cleanup does not hide what the model itself repeats.
+     *
+     * @internal
+     */
+    public ?Draft $lastRaw = null;
+
     public function __construct(
         private readonly OllamaClient $llm,
         private readonly string $author,
@@ -223,7 +232,11 @@ final class Writer
         ];
 
         return $this->draftFrom($messages, 0.6)->then(
-            static fn(Draft $draft): array => ['draft' => $draft->withoutReferences()->withoutRepeats(), 'fallback' => null],
+            function (Draft $draft): array {
+                $this->lastRaw = $draft;
+
+                return ['draft' => $draft->withoutReferences()->withoutRepeats(), 'fallback' => null];
+            },
             function (\Throwable $e) use ($window, $reports, $notes): array {
                 $this->logger->warning("The model could not write the newsletter, using the template draft: {$e->getMessage()}");
 
@@ -281,7 +294,11 @@ final class Writer
                 structure and the author's voice; do not pad the corrected draft or publish raw error diagnostics.
                 Reply with ONLY the corrected newsletter, in exactly the same Markdown format.
                 PROMPT],
-        ], 0.1, false)->then(static fn(Draft $draft): Draft => $draft->withoutReferences()->withoutRepeats());
+        ], 0.1, false)->then(function (Draft $draft): Draft {
+            $this->lastRaw = $draft;
+
+            return $draft->withoutReferences()->withoutRepeats();
+        });
     }
 
     /**
