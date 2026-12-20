@@ -66,6 +66,26 @@ final class DraftTest extends TestCase
         ], '');
         $this->assertEquals($restriction, $restriction->withoutRepeats());
 
+        // From the second review: a qualifier, a status phrase leading into a fact, and two restrictions.
+        $qualifier = new Draft('Ladders', 'Ladder controls changed.', [
+            ['title' => 'Deploying', 'body' => 'Players can now click on the landing tile to deploy the ladder. It is quick.'],
+            ['title' => 'Combat', 'body' => 'Players can now click on the landing tile to deploy the ladder during combat. The HUD button still works.'],
+        ], '');
+        $this->assertStringContainsString('during combat', $qualifier->withoutRepeats()->sections[1]['body'], 'the sentence with the qualifier stays');
+        $this->assertStringNotContainsString('deploy the ladder.', $qualifier->withoutRepeats()->sections[0]['body'], 'the one that adds nothing goes');
+
+        $statusLead = new Draft('Ladders', 'Ladder controls changed.', [
+            ['title' => 'A', 'body' => 'The new controls are now available to all players to deploy ladders. Deploying is quick.'],
+            ['title' => 'B', 'body' => 'The new controls are now available to all players to retract ladders. Retracting is quick.'],
+            ['title' => 'C', 'body' => 'The new controls are now available to all players to inspect ladders. Inspecting is free.'],
+        ], '');
+        $this->assertEquals($statusLead, $statusLead->withoutRepeats());
+
+        $twoRestrictions = new Draft('Ladders', 'Ladder controls changed. Players cannot retract the ladder during combat.', [
+            ['title' => 'Ladders', 'body' => 'Players cannot deploy the ladder during combat. The HUD button still works.'],
+        ], '');
+        $this->assertEquals($twoRestrictions, $twoRestrictions->withoutRepeats());
+
         // A real copy still goes: the section's sentence says everything the opening's does.
         $copy = new Draft('NanoUI', 'NanoUI got faster. This change reduces unnecessary data transfer and improves performance, especially for older clients.', [
             ['title' => 'NanoUI', 'body' => 'It now checks an MD5 hash. This reduces unnecessary data transfer and improves performance, especially for older clients.'],

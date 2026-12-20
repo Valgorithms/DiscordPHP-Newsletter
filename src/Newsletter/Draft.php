@@ -300,14 +300,21 @@ final class Draft
                     continue;
                 }
                 $group[$find($j)] = $find($i);
+                // A stock line is a status phrase followed by nothing, or by who it is for ("… visible to all
+                // users who rely on the NanoUI"), not by a fact ("… available to all players to deploy ladders").
                 if (array_intersect($shared, self::STATUS_WORDS) !== []) {
-                    $statusRuns[$i] = $statusRuns[$j] = true;
+                    foreach ([$i => $a, $j => $b] as $k => $s) {
+                        if (self::isStockTail(self::after($s['words'], $shared))) {
+                            $statusRuns[$k] = true;
+                        }
+                    }
                 }
                 // A copy adds nothing: "deploy the ladder" and "retract the ladder" each add a fact, so neither is one.
                 $onlyA = array_diff(self::keyWords($a['words']), $b['words']);
                 $onlyB = array_diff(self::keyWords($b['words']), $a['words']);
                 if (count($shared) >= 0.6 * min(count($a['words']), count($b['words'])) && ($onlyA === [] || $onlyB === [])) {
-                    $nearCopies[] = [$i, $j];
+                    // The one to drop: the one that adds nothing ("… the ladder" beside "… the ladder during combat").
+                    $nearCopies[] = [$i, $j, $onlyA === [] && $onlyB !== [] ? $i : ($onlyB === [] && $onlyA !== [] ? $j : null)];
                 }
             }
         }
@@ -324,20 +331,20 @@ final class Draft
                 $drop += array_fill_keys($stock, true);
             }
         }
-        foreach ($nearCopies as [$i, $j]) {
+        foreach ($nearCopies as [$i, $j, $emptier]) {
             if (! isset($drop[$i]) && ! isset($drop[$j])) {
-                $drop[$sentences[$i]['part'] === 0 ? $i : $j] = true; // $i comes first: keep the section's, else the earlier one
+                // A copy in the opening goes (the section explains it); between sections, the one that adds
+                // nothing goes, else the later one ($i comes first).
+                $drop[$sentences[$i]['part'] === 0 ? $i : ($emptier ?? $j)] = true;
             }
         }
 
         // Opening sentences that preview a section. The first is the edition's lead, which names the main change.
         $lead = array_key_first(array_filter($sentences, static fn(array $s): bool => $s['part'] === 0));
         $sectionWords = [];
-        $sectionNegations = [];
         foreach ($sentences as $s) {
             if ($s['part'] > 0) {
                 $sectionWords[$s['part']] = array_merge($sectionWords[$s['part']] ?? [], self::keyWords($s['words']));
-                $sectionNegations[$s['part']] = array_merge($sectionNegations[$s['part']] ?? [], array_intersect($s['words'], self::NEGATIONS));
             }
         }
         foreach ($sentences as $i => $s) {
@@ -345,9 +352,17 @@ final class Draft
             if ($s['part'] !== 0 || $i === $lead || count($key) < 4) {
                 continue;
             }
+            $restriction = array_intersect($s['words'], self::NEGATIONS) !== [];
             foreach ($sectionWords as $part => $words) {
-                // "Players cannot retract the ladder" is not a preview of a section that never says "cannot".
-                if (array_diff(array_intersect($s['words'], self::NEGATIONS), $sectionNegations[$part] ?? []) !== []) {
+                // A restriction ("Players cannot retract the ladder …") is a preview only of a section sentence
+                // that states every word of it, not of one that shares its topic ("… cannot deploy the ladder …").
+                if ($restriction) {
+                    foreach ($sentences as $t) {
+                        if ($t['part'] === $part && array_diff($key, $t['words']) === []) {
+                            $drop[$i] = true;
+                            break 2;
+                        }
+                    }
                     continue;
                 }
                 if (count(array_intersect($key, $words)) >= 0.6 * count($key)) {
@@ -413,6 +428,34 @@ final class Draft
     private static function keyWords(array $words): array
     {
         return array_values(array_filter($words, static fn(string $w): bool => strlen($w) > 2 && ! in_array($w, self::STOPWORDS, true)));
+    }
+
+    /**
+     * @param list<string> $words
+     * @param list<string> $run   A run of consecutive words inside `$words`.
+     *
+     * @return list<string> The words after that run.
+     */
+    private static function after(array $words, array $run): array
+    {
+        for ($k = 0; $k + count($run) <= count($words); $k++) {
+            if (array_slice($words, $k, count($run)) === $run) {
+                return array_slice($words, $k + count($run));
+            }
+        }
+
+        return $words;
+    }
+
+    /**
+     * What may follow a stock status phrase: nothing, or who it is for ("users who
+     * rely on the NanoUI", "players who build lighting"), never a fact of its own.
+     *
+     * @param list<string> $tail
+     */
+    private static function isStockTail(array $tail): bool
+    {
+        return $tail === [] || (count($tail) <= 14 && (bool) array_intersect(array_slice($tail, 0, 4), ['who', 'that', 'which', 'when', 'whenever', 'involved', 'using']));
     }
 
     /**
