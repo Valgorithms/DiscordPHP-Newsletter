@@ -130,6 +130,12 @@ final class EvalTest extends TestCase
 
         $this->assertSame(0.0, $grader->grade($mixed, $civ13Live, $civ13Live, null, 1200)['checks']['unsupported_status']['score']);
         $this->assertSame(1.0, $grader->grade($mixed, $discordLive, $discordLive, null, 1200)['checks']['unsupported_status']['score']);
+
+        // Release evidence that names no project ("Release v2.0 is out") supports no claim.
+        $unnamed = EvalCase::fromArray(['id' => 'unnamed', 'window' => $case->window->toArray(), 'reports' => [
+            ['source' => 'github', 'title' => 'GitHub', 'highlights' => ['[Civ13/Civ13] merged pull request #8562 "Add kerosene and gas lamps"'], 'details' => ['Release v2.0 is out.']],
+        ]]);
+        $this->assertSame(0.0, $grader->grade($unnamed, $civ13Live, $civ13Live, null, 1200)['checks']['unsupported_status']['score']);
     }
 
     public function testAFallbackDraftScoresZero(): void

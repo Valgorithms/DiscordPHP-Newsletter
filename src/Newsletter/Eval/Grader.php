@@ -201,23 +201,22 @@ final class Grader
     }
 
     /**
-     * "Live", "deployed" or "available to all" claims. A recorded release supports
-     * claims about its own project only (a DiscordPHP release says nothing about a
-     * Civ13 change): a claim passes when its sentence or section names a released
-     * project. Release evidence naming no project supports every claim.
+     * "Live", "deployed" or "available to all" claims. A recorded release or
+     * deployment supports claims about its own project only (a DiscordPHP release
+     * says nothing about a Civ13 change): a claim passes when its sentence or
+     * section names a project whose source line records one. Release evidence that
+     * names no project supports no claim.
      */
     private static function unsupportedStatus(Draft $final, EvalCase $case): array
     {
         $released = [];
         foreach ($case->reports as $report) {
             foreach ($report->highlights as $line) {
-                if (preg_match('/^\[[\w.-]+\/([\w.-]+)\][^\n]*\b(?:published|released) (?:release|v?\d)/i', $line, $m)) {
+                if (preg_match('/^\[[\w.-]+\/([\w.-]+)\]/', $line, $m)
+                    && (preg_match('/\b(?:published|released) (?:release|v?\d)/i', $line) || preg_match(self::RELEASE_EVIDENCE, $line))) {
                     $released[] = strtolower($m[1]);
                 }
             }
-        }
-        if ($released === [] && preg_match(self::RELEASE_EVIDENCE, $case->evidence())) {
-            return ['score' => 1.0, 'detail' => 'a release or deployment is recorded'];
         }
 
         $unsupported = [];
