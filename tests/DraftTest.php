@@ -43,6 +43,36 @@ final class DraftTest extends TestCase
         $this->assertStringNotContainsString('fully integrated', $clean->toMarkdown());
     }
 
+    public function testKeepsSentencesThatShareWordsButNotFacts(): void
+    {
+        // From the review of #15: deploy and retract are two facts, however many words they share.
+        $pair = new Draft('Ladders', 'Ladder controls changed.', [
+            ['title' => 'Deploying', 'body' => 'Players can now click on the landing tile to deploy the ladder.'],
+            ['title' => 'Retracting', 'body' => 'Players can now click on the landing tile to retract the ladder. The HUD button still works.'],
+        ], '');
+        $this->assertEquals($pair, $pair->withoutRepeats());
+
+        // Three sentences opening alike but ending in different facts are not a stock line.
+        $three = new Draft('Ladders', 'Ladder controls changed.', [
+            ['title' => 'A', 'body' => 'Players can now click on the landing tile to deploy the ladder. Deploying is quick.'],
+            ['title' => 'B', 'body' => 'Players can now click on the landing tile to retract the ladder. Retracting is quick.'],
+            ['title' => 'C', 'body' => 'Players can now click on the landing tile to inspect the ladder. Inspecting is free.'],
+        ], '');
+        $this->assertEquals($three, $three->withoutRepeats());
+
+        // A restriction in the opening is not a preview of a section that never states it.
+        $restriction = new Draft('Ladders', 'Ladder controls changed. Players cannot retract the ladder during combat.', [
+            ['title' => 'Ladders', 'body' => 'Players can deploy the ladder during combat. The HUD button still works.'],
+        ], '');
+        $this->assertEquals($restriction, $restriction->withoutRepeats());
+
+        // A real copy still goes: the section's sentence says everything the opening's does.
+        $copy = new Draft('NanoUI', 'NanoUI got faster. This change reduces unnecessary data transfer and improves performance, especially for older clients.', [
+            ['title' => 'NanoUI', 'body' => 'It now checks an MD5 hash. This reduces unnecessary data transfer and improves performance, especially for older clients.'],
+        ], '');
+        $this->assertSame('NanoUI got faster.', $copy->withoutRepeats()->intro);
+    }
+
     public function testKeepsWhatIsSaidOnlyOnce(): void
     {
         // A lead naming the main change, related sections that share words but not facts, a list, and a lone closing line.
