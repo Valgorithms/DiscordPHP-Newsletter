@@ -81,6 +81,13 @@ final class DraftTest extends TestCase
         ], '');
         $this->assertEquals($statusLead, $statusLead->withoutRepeats());
 
+        $conditions = new Draft('Controls', 'Controls changed.', [
+            ['title' => 'A', 'body' => 'The new controls are now available to all players when climbing ladders. Climbing is quick.'],
+            ['title' => 'B', 'body' => 'The new controls are now available to all players whenever crossing rooftops. Crossing is quick.'],
+            ['title' => 'C', 'body' => 'The new controls are now available to all players using fire escapes. Escaping is free.'],
+        ], '');
+        $this->assertEquals($conditions, $conditions->withoutRepeats(), 'a condition after a status phrase is a fact');
+
         $twoRestrictions = new Draft('Ladders', 'Ladder controls changed. Players cannot retract the ladder during combat.', [
             ['title' => 'Ladders', 'body' => 'Players cannot deploy the ladder during combat. The HUD button still works.'],
         ], '');

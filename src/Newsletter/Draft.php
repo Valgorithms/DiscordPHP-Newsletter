@@ -449,13 +449,14 @@ final class Draft
 
     /**
      * What may follow a stock status phrase: nothing, or who it is for ("users who
-     * rely on the NanoUI", "players who build lighting"), never a fact of its own.
+     * rely on the NanoUI", "contributors involved in localization"), never a fact
+     * or condition of its own ("to deploy ladders", "when climbing ladders").
      *
      * @param list<string> $tail
      */
     private static function isStockTail(array $tail): bool
     {
-        return $tail === [] || (count($tail) <= 14 && (bool) array_intersect(array_slice($tail, 0, 4), ['who', 'that', 'which', 'when', 'whenever', 'involved', 'using']));
+        return $tail === [] || (count($tail) <= 14 && (bool) array_intersect(array_slice($tail, 0, 4), ['who', 'involved']));
     }
 
     /**
