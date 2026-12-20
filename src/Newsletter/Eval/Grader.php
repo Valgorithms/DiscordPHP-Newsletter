@@ -34,6 +34,7 @@ final class Grader
     /** How much each check counts towards the score. */
     public const WEIGHTS = [
         'duplication' => 3,
+        'grounding' => 3,
         'unsupported_status' => 2,
         'open_as_done' => 2,
         'numbers' => 2,
@@ -51,10 +52,23 @@ final class Grader
     private const RELEASE_EVIDENCE = '/\b(?:published release|releas(?:e|ed) v?\d|tagged v?\d|deployed (?:to|on)|deployment (?:of|to)|went live)\b/i';
 
     /** Openings and hype the prompts forbid. */
-    private const GENERIC = '/\b(?:busy (?:day|week)|productive (?:day|week|\w+day)|massive (?:day|update)|seamless(?:ly)?|robust|game[- ]chang\w+|exciting times|stay tuned)\b/i';
+    private const GENERIC = '/\b(?:busy (?:day|week)|productive (?:day|week|\w+day)|massive (?:day|update)|seamless(?:ly)?|robust|game[- ]chang(?:er|ing)|exciting times|stay tuned)\b/i';
+
+    /** Guesses about motives, feelings or popularity, which the sources never state. */
+    private const SPECULATION = '/\b(?:(?:this|which|that) (?:activity |change )?(?:suggests|shows|highlights|indicates) that|remains? (?:active|popular)|continues? to (?:engage|enjoy)|finding enjoyment|players (?:love|enjoy))\b/i';
+
+    /**
+     * A sentence that only reports a change's status ("The update is live and ready
+     * for use.", "The feature is fully implemented."): the stock line a small model
+     * ends every section with, worded a little differently each time.
+     */
+    private const STATUS_ONLY = '/^(?:the|this|these|it|that)\b.{0,60}?\b(?:is|are|was|were|has been|have been|now)\b.{0,80}?\b(?:merged|live|implemented|integrated|available|ready(?: for use)?|in place|part of the (?:active )?(?:codebase|game))\b/i';
+
+    /** Words a status-only sentence may hold besides its status. */
+    private const STATUS_WORDS = ['change', 'changes', 'feature', 'features', 'update', 'updates', 'addition', 'fix', 'fixes', 'work', 'merged', 'live', 'fully', 'implemented', 'integrated', 'available', 'ready', 'place', 'part', 'active', 'codebase', 'game', 'players', 'player', 'users', 'everyone', 'implemented', 'pull', 'request', 'now', 'offering', 'already'];
 
     /** Words that present a change as done. */
-    private const DONE = '/\b(?:merged|shipped|landed|now (?:does|has|lets|allows|keeps|shows)|has been (?:added|fixed|implemented)|was (?:added|fixed|merged))\b/i';
+    private const DONE = '/\b(?:merged|shipped|landed|ensures?|guarantees?|automatically|now,|now (?:does|has|lets|allows|keeps|shows|\w+s\b)|ha(?:s|ve) been (?:successfully )?(?:added|fixed|implemented|resolved)|was (?:added|fixed|merged|resolved))/i';
 
     /** Words that present a change as still proposed. */
     private const PROPOSED = '/\b(?:propos\w*|aims? to|open (?:pull request|for review)|in review|under review|in progress|awaiting|would|will)\b/i';
@@ -72,6 +86,7 @@ final class Grader
         $previous = implode("\n", array_map(static fn(array $p): string => (string) ($p['markdown'] ?? ''), $case->previous));
         $checks = [
             'duplication' => self::duplication($raw),
+            'grounding' => self::grounding($final, $evidence . "\n" . $previous),
             'unsupported_status' => self::unsupportedStatus($final, $evidence),
             'open_as_done' => self::openAsDone($final, $case),
             'numbers' => self::numbers($final, $evidence . "\n" . $previous),
@@ -96,11 +111,51 @@ final class Grader
         $kept = $raw->withoutRepeats();
         $after = self::sentences($kept->intro . "\n" . implode("\n", array_column($kept->sections, 'body')));
         $repeated = array_values(array_diff($before, $after));
+        // A section about the same change as an earlier one (most of its key words already used there) repeats it.
+        $seen = [];
+        foreach ($raw->sections as $section) {
+            $words = array_unique(self::keyWords($section['title'] . ' ' . $section['body']));
+            foreach ($seen as $earlier) {
+                if (count($words) >= 4 && count(array_intersect($words, $earlier)) >= 0.5 * min(count($words), count($earlier))) {
+                    $repeated = array_merge($repeated, array_diff(self::sentences($section['body']), $repeated));
+                    break;
+                }
+            }
+            $seen[] = $words;
+        }
+        $repeated = array_values(array_unique($repeated));
+        // Status-only lines repeat the same point in new words; one may stand, the rest are repeats.
+        $status = array_values(array_filter(array_diff($before, $repeated), self::isStatusOnly(...)));
+        $repeated = array_merge($repeated, array_slice($status, 1));
         if ($before === []) {
             return ['score' => 1.0, 'detail' => 'no sentences'];
         }
 
         return ['score' => round(1 - count($repeated) / count($before), 4), 'detail' => $repeated === [] ? 'nothing repeated' : count($repeated) . ' of ' . count($before) . ' sentences repeat: "' . self::clip($repeated[0]) . '"'];
+    }
+
+    /**
+     * Sections about something the sources never mention (a light day padded with
+     * invented projects): a section that names things (capitalised words inside
+     * its sentences, such as "Valithor" or "Bridge") none of which appear in the
+     * sources or earlier editions. A section naming nothing is not judged.
+     */
+    private static function grounding(Draft $final, string $known): array
+    {
+        if ($final->sections === []) {
+            return ['score' => 1.0, 'detail' => 'no sections'];
+        }
+        $known = strtolower($known);
+        $invented = [];
+        foreach ($final->sections as $section) {
+            preg_match_all('/(?<=[a-z0-9,;:)] )[A-Z][A-Za-z0-9]{2,}/', $section['body'], $m);
+            $names = array_values(array_unique(array_filter($m[0], static fn(string $n): bool => ! in_array($n, ['The', 'This', 'These', 'Players', 'Previously', 'Now'], true))));
+            if ($names !== [] && array_filter($names, static fn(string $n): bool => str_contains($known, strtolower($n))) === []) {
+                $invented[] = ($section['title'] !== '' ? $section['title'] : self::clip($section['body'], 40)) . ' (' . implode(', ', $names) . ')';
+            }
+        }
+
+        return ['score' => round(1 - count($invented) / count($final->sections), 4), 'detail' => $invented === [] ? 'every section is about something in the sources' : 'not in the sources: ' . implode('; ', $invented)];
     }
 
     private static function unsupportedStatus(Draft $final, string $evidence): array
@@ -221,6 +276,9 @@ final class Grader
         if ($m[0] !== []) {
             $problems[] = 'generic or hype: ' . implode(', ', array_unique($m[0]));
         }
+        if (preg_match_all(self::SPECULATION, $final->toMarkdown(), $s) > 0) {
+            $problems[] = 'speculation: ' . implode(', ', array_unique($s[0]));
+        }
         if ($count > 1.2 * $words) {
             $problems[] = "{$count} words against a target of {$words}";
         } elseif ($count > $supported) {
@@ -245,6 +303,16 @@ final class Grader
         }
 
         return ['score' => $problems === [] ? 1.0 : 0.0, 'detail' => $problems === [] ? "\"{$headline}\"" : "\"{$headline}\": " . implode(', ', $problems)];
+    }
+
+    private static function isStatusOnly(string $sentence): bool
+    {
+        if (! preg_match(self::STATUS_ONLY, $sentence)) {
+            return false;
+        }
+        $rest = array_diff(self::keyWords($sentence), self::STATUS_WORDS);
+
+        return count($rest) <= 3;
     }
 
     /** @return list<string> */

@@ -65,6 +65,31 @@ final class EvalTest extends TestCase
         $this->assertStringContainsString('Civ13', $checks['coverage']['detail']);
     }
 
+    public function testStatusLinesRewordedEachTimeStillCountAsRepeats(): void
+    {
+        // From the first baseline run: every section closed with its status, in new words each time.
+        $draft = Draft::fromMarkdown("# Civ13 lamps\nCiv13 gets kerosene lamps.\n\n## NanoUI\nNanoUI skips unchanged updates. The change has been merged and is live.\n\n## Lamps\nKerosene lamps come from the Factories research. The feature is fully implemented and available to all players.\n\n## Ladders\nClicking the landing tile lowers the ladder. The update is live and ready for use.\n\n## Text review\nReviewers see every changed string. The feature is fully implemented.");
+        $checks = (new Grader())->grade($this->case(), $draft, $draft, null, 1200)['checks'];
+
+        $this->assertSame(round(1 - 3 / 9, 4), $checks['duplication']['score'], $checks['duplication']['detail']);
+
+        $speculation = Draft::fromMarkdown("# Civ13 scarecrows\nCiv13 scarecrows now work on snow. Factorio got 2 hours of play; this suggests that players are still finding enjoyment in it, and it remains popular. No in-game changes were made.");
+        $this->assertStringContainsString('speculation', (new Grader())->grade($this->case(), $speculation, $speculation, null, 1200)['checks']['padding']['detail']);
+        $this->assertStringNotContainsString('generic', (new Grader())->grade($this->case(), $speculation, $speculation, null, 1200)['checks']['padding']['detail'], '"in-game changes" is not hype');
+    }
+
+    public function testInventedSectionsAreCaught(): void
+    {
+        // From round 1: a light day padded with projects the sources never mention.
+        $case = EvalCase::fromArray(json_decode((string) file_get_contents(dirname(__DIR__) . '/eval/cases/light-day.json'), true));
+        $draft = Draft::fromMarkdown("# Scarecrows protect winter crops in Civ13\nCiv13 scarecrows now work on snowy farmland.\n\n## Civ13: scarecrows in winter\nScarecrows ignored crows on snow-covered farmland tiles, so winter crops were eaten. They now work on snowy farmland too.\n\n## Valithor Bot: Enhancements for Community Interaction\nThe Valithor bot has undergone several enhancements aimed at improving community interaction and support.\n\n## Valithor Server Tools: Enhanced Monitoring and Analytics\nThe Valithor server tools have seen several enhancements aimed at improving monitoring and analytics capabilities.");
+
+        $check = (new Grader())->grade($case, $draft, $draft, null, 1200)['checks']['grounding'];
+
+        $this->assertSame(round(1 - 2 / 3, 4), $check['score'], $check['detail']);
+        $this->assertStringContainsString('Valithor Server Tools', $check['detail']);
+    }
+
     public function testOpenWorkWrittenUpAsDoneIsCaught(): void
     {
         $case = EvalCase::fromArray(json_decode((string) file_get_contents(dirname(__DIR__) . '/eval/cases/open-work.json'), true));
@@ -73,6 +98,10 @@ final class EvalTest extends TestCase
 
         $grader = new Grader();
         $this->assertSame(0.0, $grader->grade($case, $done, $done, null, 1200)['checks']['open_as_done']['score']);
+        $ensures = Draft::fromMarkdown("# Focus\nA recent update ensures that the inventory retains keyboard focus after the crafting panel is closed.");
+        $this->assertSame(0.0, $grader->grade($case, $ensures, $ensures, null, 1200)['checks']['open_as_done']['score'], 'from round 1');
+        $twice = Draft::fromMarkdown("# Ovens\nCiv13 ovens take charcoal.\n\n## Expanded Crafting Materials\nA recent update allows bakers' ovens to accept charcoal in addition to burning wood, giving players more fuel options.\n\n## Civ13: Expanded Crafting Materials\nThe update to bakers' ovens to accept charcoal in addition to wood gives players more fuel options for crafting.");
+        $this->assertLessThan(1, $grader->grade($case, $twice, $twice, null, 1200)['checks']['duplication']['score'], 'the same change in two sections');
         $this->assertSame(1.0, $grader->grade($case, $proposed, $proposed, null, 1200)['checks']['open_as_done']['score']);
     }
 
