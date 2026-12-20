@@ -231,6 +231,261 @@ final class Draft
         return new self(trim(self::removeReferences($this->headline)) ?: $this->headline, $intro, $sections, self::stripReferences($this->signoff));
     }
 
+    /** Words too common to show that two sentences say the same thing. */
+    private const STOPWORDS = [
+        'a', 'about', 'after', 'all', 'also', 'an', 'and', 'any', 'are', 'as', 'at', 'be', 'been', 'being', 'but', 'by',
+        'can', 'could', 'do', 'does', 'each', 'for', 'from', 'had', 'has', 'have', 'how', 'i', 'in', 'into', 'is', 'it',
+        'its', 'just', 'more', 'most', 'my', 'new', 'no', 'not', 'now', 'of', 'on', 'one', 'or', 'our', 'out', 'over',
+        'so', 'some', 'such', 'than', 'that', 'the', 'their', 'them', 'then', 'there', 'these', 'they', 'this', 'those',
+        'through', 'to', 'two', 'up', 'us', 'very', 'was', 'way', 'we', 'were', 'what', 'when', 'which', 'while', 'who',
+        'will', 'with', 'would', 'you', 'your',
+    ];
+
+    /** Words that make a shared run a status phrase, the mark of a stock line. */
+    private const STATUS_WORDS = ['integrated', 'implemented', 'live', 'available', 'visible', 'merged', 'deployed', 'released', 'ready'];
+
+    /** Words that turn a statement into a different fact ("can" / "cannot"); "t" is what {@see words()} leaves of "can't". */
+    private const NEGATIONS = ['not', 'no', 'never', 'cannot', 'without', 't'];
+
+    /** Words in a row two sentences must share to count as the same sentence pattern. */
+    private const SHARED_RUN = 7;
+
+    /**
+     * The same draft with what it already said taken out, which a small model
+     * repeats to fill space:
+     *  - a stock sentence that recurs, with the same run of words, in three or
+     *    more parts of the draft ("This change is now fully integrated into the
+     *    game and should be visible to all …" closing every section) is dropped
+     *    wherever it appears;
+     *  - a sentence repeated almost word for word in two parts is kept once: in
+     *    the section, not the opening, else in the earlier section;
+     *  - an opening sentence, after the first (the lead), whose key words mostly
+     *    reappear in one section is a preview of that section, and the section
+     *    says it in full.
+     * The opening keeps at least one sentence, and a section is never emptied.
+     */
+    public function withoutRepeats(): self
+    {
+        // Every sentence of the opening (part 0) and the sections (parts 1…), as [part, line, index, text, words].
+        $parts = array_merge([$this->intro], array_column($this->sections, 'body'));
+        $sentences = [];
+        foreach ($parts as $part => $text) {
+            foreach (explode("\n", $text) as $line => $content) {
+                foreach (preg_split('/(?<=[.!?])\s+/', $content) ?: [] as $index => $sentence) {
+                    if (trim($sentence) !== '') {
+                        $sentences[] = ['part' => $part, 'line' => $line, 'index' => $index, 'text' => $sentence, 'words' => self::words($sentence)];
+                    }
+                }
+            }
+        }
+
+        // Group sentences in different parts that share a long run of words.
+        $group = array_keys($sentences);
+        $find = static function (int $i) use (&$group): int {
+            while ($group[$i] !== $i) {
+                $i = $group[$i] = $group[$group[$i]];
+            }
+
+            return $i;
+        };
+        $nearCopies = [];
+        $statusRuns = []; // pairs whose shared run is a status phrase ("…is now fully integrated…")
+        foreach ($sentences as $i => $a) {
+            foreach ($sentences as $j => $b) {
+                if ($j <= $i || $a['part'] === $b['part']) {
+                    continue;
+                }
+                $shared = self::sharedWords($a['words'], $b['words']);
+                if (count($shared) < self::SHARED_RUN) {
+                    continue;
+                }
+                $group[$find($j)] = $find($i);
+                // A stock line is a status phrase followed by nothing, or by who it is for ("… visible to all
+                // users who rely on the NanoUI"), not by a fact ("… available to all players to deploy ladders").
+                if (array_intersect($shared, self::STATUS_WORDS) !== []) {
+                    foreach ([$i => $a, $j => $b] as $k => $s) {
+                        if (self::isStockTail(self::after($s['words'], $shared))) {
+                            $statusRuns[$k] = true;
+                        }
+                    }
+                }
+                // A copy adds nothing: "deploy the ladder" and "retract the ladder" each add a fact, so neither is one.
+                $onlyA = array_diff(self::keyWords($a['words']), $b['words']);
+                $onlyB = array_diff(self::keyWords($b['words']), $a['words']);
+                if (count($shared) >= 0.6 * min(count($a['words']), count($b['words'])) && ($onlyA === [] || $onlyB === [])) {
+                    // The one to drop: the one that adds nothing ("… the ladder" beside "… the ladder during combat").
+                    $nearCopies[] = [$i, $j, $onlyA === [] && $onlyB !== [] ? $i : ($onlyB === [] && $onlyA !== [] ? $j : null)];
+                }
+            }
+        }
+        $drop = [];
+        $members = [];
+        foreach (array_keys($sentences) as $i) {
+            $members[$find($i)][] = $i;
+        }
+        foreach ($members as $ids) {
+            // A stock line recurs in three or more parts around a status phrase. A shared opening alone
+            // ("Players can now click on the landing tile to …") can end in a different fact each time.
+            $stock = array_filter($ids, static fn(int $i): bool => isset($statusRuns[$i]));
+            if (count(array_unique(array_map(static fn(int $i): int => $sentences[$i]['part'], $stock))) >= 3) {
+                $drop += array_fill_keys($stock, true);
+            }
+        }
+        foreach ($nearCopies as [$i, $j, $emptier]) {
+            if (! isset($drop[$i]) && ! isset($drop[$j])) {
+                // A copy in the opening goes (the section explains it); between sections, the one that adds
+                // nothing goes, else the later one ($i comes first).
+                $drop[$sentences[$i]['part'] === 0 ? $i : ($emptier ?? $j)] = true;
+            }
+        }
+
+        // Opening sentences that preview a section. The first is the edition's lead, which names the main change.
+        $lead = array_key_first(array_filter($sentences, static fn(array $s): bool => $s['part'] === 0));
+        $sectionWords = [];
+        foreach ($sentences as $s) {
+            if ($s['part'] > 0) {
+                $sectionWords[$s['part']] = array_merge($sectionWords[$s['part']] ?? [], self::keyWords($s['words']));
+            }
+        }
+        foreach ($sentences as $i => $s) {
+            $key = array_unique(self::keyWords($s['words']));
+            if ($s['part'] !== 0 || $i === $lead || count($key) < 4) {
+                continue;
+            }
+            $negations = array_values(array_intersect($s['words'], self::NEGATIONS));
+            $restriction = $negations !== [];
+            foreach ($sectionWords as $part => $words) {
+                // A restriction ("Players cannot retract the ladder …") is a preview only of a section sentence
+                // that states every word of it, not of one that shares its topic ("… cannot deploy the ladder …").
+                if ($restriction) {
+                    foreach ($sentences as $t) {
+                        // Every word of it, the negation included: "do not retract" is not "can retract".
+                        if ($t['part'] === $part && array_diff($key, $t['words']) === [] && array_diff($negations, $t['words']) === []) {
+                            $drop[$i] = true;
+                            break 2;
+                        }
+                    }
+                    continue;
+                }
+                if (count(array_intersect($key, $words)) >= 0.6 * count($key)) {
+                    $drop[$i] = true;
+                    break;
+                }
+            }
+        }
+
+        // Rebuild each part from what is left, never emptying one.
+        $rebuilt = [];
+        foreach ($parts as $part => $text) {
+            $lines = explode("\n", $text);
+            $kept = array_fill_keys(array_keys($lines), []);
+            $any = false;
+            foreach ($sentences as $i => $s) {
+                if ($s['part'] === $part && ! isset($drop[$i])) {
+                    $kept[$s['line']][] = $s['text'];
+                    $any = true;
+                }
+            }
+            if (! $any) {
+                if ($part === 0 && $text !== '') {
+                    $first = array_values(array_filter($sentences, static fn(array $s): bool => $s['part'] === 0))[0]['text'];
+                    $rebuilt[] = $first; // the opening keeps its first sentence
+                } else {
+                    $rebuilt[] = $text;
+                }
+                continue;
+            }
+            $out = [];
+            foreach ($lines as $n => $line) {
+                if (trim($line) === '') {
+                    $out[] = '';
+                } elseif ($kept[$n] !== []) {
+                    $out[] = rtrim(implode(' ', $kept[$n]));
+                }
+            }
+            $rebuilt[] = trim((string) preg_replace("/\n{3,}/", "\n\n", implode("\n", $out)));
+        }
+
+        $sections = [];
+        foreach ($this->sections as $n => $section) {
+            $sections[] = ['title' => $section['title'], 'body' => $rebuilt[$n + 1]];
+        }
+
+        return new self($this->headline, $rebuilt[0], $sections, $this->signoff);
+    }
+
+    /** @return list<string> A sentence's words, lowercased, without Markdown or a plural "s". */
+    private static function words(string $sentence): array
+    {
+        $words = preg_split('/[^a-z0-9-]+/', strtolower(str_replace(['*', '`', '_'], '', $sentence)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        return array_map(static fn(string $w): string => strlen($w) > 3 && str_ends_with($w, 's') && ! str_ends_with($w, 'ss') ? substr($w, 0, -1) : $w, $words);
+    }
+
+    /**
+     * @param list<string> $words
+     *
+     * @return list<string> The words that carry meaning.
+     */
+    private static function keyWords(array $words): array
+    {
+        return array_values(array_filter($words, static fn(string $w): bool => strlen($w) > 2 && ! in_array($w, self::STOPWORDS, true)));
+    }
+
+    /**
+     * @param list<string> $words
+     * @param list<string> $run   A run of consecutive words inside `$words`.
+     *
+     * @return list<string> The words after that run.
+     */
+    private static function after(array $words, array $run): array
+    {
+        for ($k = 0; $k + count($run) <= count($words); $k++) {
+            if (array_slice($words, $k, count($run)) === $run) {
+                return array_slice($words, $k + count($run));
+            }
+        }
+
+        return $words;
+    }
+
+    /**
+     * What may follow a stock status phrase: nothing, or who it is for ("users who
+     * rely on the NanoUI", "contributors involved in localization"), never a fact
+     * or condition of its own ("to deploy ladders", "when climbing ladders").
+     *
+     * @param list<string> $tail
+     */
+    private static function isStockTail(array $tail): bool
+    {
+        return $tail === [] || (count($tail) <= 14 && (bool) array_intersect(array_slice($tail, 0, 4), ['who', 'involved']));
+    }
+
+    /**
+     * @param list<string> $a
+     * @param list<string> $b
+     *
+     * @return list<string> The longest run of words both sentences have in the same order.
+     */
+    private static function sharedWords(array $a, array $b): array
+    {
+        $best = 0;
+        $end = 0;
+        $previous = array_fill(0, count($b) + 1, 0);
+        foreach ($a as $i => $wordA) {
+            $current = [0];
+            foreach ($b as $j => $wordB) {
+                $current[$j + 1] = $wordA === $wordB ? $previous[$j] + 1 : 0;
+                if ($current[$j + 1] > $best) {
+                    [$best, $end] = [$current[$j + 1], $i];
+                }
+            }
+            $previous = $current;
+        }
+
+        return array_slice($a, $end - $best + 1, $best);
+    }
+
     private static function stripReferences(string $text): string
     {
         if (! preg_match('/' . self::REFERENCE . '/i', $text)) {

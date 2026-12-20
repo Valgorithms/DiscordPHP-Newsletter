@@ -17,6 +17,116 @@ use Newsletter\Draft;
 
 final class DraftTest extends TestCase
 {
+    public function testSaysEachThingOnce(): void
+    {
+        // The 2026-12-13 edition, shortened: an opening that previews the sections, and a stock closing line.
+        $draft = Draft::fromMarkdown(<<<'MD'
+            # NanoUI Efficiency Boost and New Light Fixtures Now Live
+            This edition focuses on improving the performance and usability of Civ13, with two major updates that directly affect how players interact with the game. The first is a significant efficiency improvement to the NanoUI system, which now avoids sending redundant refresh data to the client. This change reduces unnecessary data transfer and improves performance, especially for older clients. The second is the addition of new 19th-century light fixtures, including kerosene and gas lamps, which add historical variety to industrial and residential lighting.
+
+            ## Improved UI Efficiency with NanoUI
+            The NanoUI system has been optimized to avoid sending redundant refresh data to the client. It now checks for changes using an MD5 hash of the last update. This reduces unnecessary data transfer and improves performance, especially for older clients. This change is now fully integrated into the game and should be visible to all users who rely on the NanoUI.
+
+            ## New Light Fixtures Added to the Game
+            A new set of 19th-century light fixtures has been added to the game, including kerosene and gas lamps. Players can now build these historical lighting options in their cities, adding more variety to industrial and residential lighting. This addition is now fully integrated into the game and should be visible to all players who build lighting setups.
+
+            ## Updated Fire Escape Mechanics
+            Players can now click on the landing tile to deploy or retract the drop ladder. This update is now fully integrated into the game and should be visible to all players who use fire escapes.
+            MD);
+
+        $clean = $draft->withoutRepeats();
+
+        $this->assertSame('This edition focuses on improving the performance and usability of Civ13, with two major updates that directly affect how players interact with the game.', $clean->intro);
+        $this->assertSame('The NanoUI system has been optimized to avoid sending redundant refresh data to the client. It now checks for changes using an MD5 hash of the last update. This reduces unnecessary data transfer and improves performance, especially for older clients.', $clean->sections[0]['body']);
+        $this->assertSame('A new set of 19th-century light fixtures has been added to the game, including kerosene and gas lamps. Players can now build these historical lighting options in their cities, adding more variety to industrial and residential lighting.', $clean->sections[1]['body']);
+        $this->assertSame('Players can now click on the landing tile to deploy or retract the drop ladder.', $clean->sections[2]['body']);
+        $this->assertStringNotContainsString('fully integrated', $clean->toMarkdown());
+    }
+
+    public function testKeepsSentencesThatShareWordsButNotFacts(): void
+    {
+        // From the review of #15: deploy and retract are two facts, however many words they share.
+        $pair = new Draft('Ladders', 'Ladder controls changed.', [
+            ['title' => 'Deploying', 'body' => 'Players can now click on the landing tile to deploy the ladder.'],
+            ['title' => 'Retracting', 'body' => 'Players can now click on the landing tile to retract the ladder. The HUD button still works.'],
+        ], '');
+        $this->assertEquals($pair, $pair->withoutRepeats());
+
+        // Three sentences opening alike but ending in different facts are not a stock line.
+        $three = new Draft('Ladders', 'Ladder controls changed.', [
+            ['title' => 'A', 'body' => 'Players can now click on the landing tile to deploy the ladder. Deploying is quick.'],
+            ['title' => 'B', 'body' => 'Players can now click on the landing tile to retract the ladder. Retracting is quick.'],
+            ['title' => 'C', 'body' => 'Players can now click on the landing tile to inspect the ladder. Inspecting is free.'],
+        ], '');
+        $this->assertEquals($three, $three->withoutRepeats());
+
+        // A restriction in the opening is not a preview of a section that never states it.
+        $restriction = new Draft('Ladders', 'Ladder controls changed. Players cannot retract the ladder during combat.', [
+            ['title' => 'Ladders', 'body' => 'Players can deploy the ladder during combat. The HUD button still works.'],
+        ], '');
+        $this->assertEquals($restriction, $restriction->withoutRepeats());
+
+        // From the second review: a qualifier, a status phrase leading into a fact, and two restrictions.
+        $qualifier = new Draft('Ladders', 'Ladder controls changed.', [
+            ['title' => 'Deploying', 'body' => 'Players can now click on the landing tile to deploy the ladder. It is quick.'],
+            ['title' => 'Combat', 'body' => 'Players can now click on the landing tile to deploy the ladder during combat. The HUD button still works.'],
+        ], '');
+        $this->assertStringContainsString('during combat', $qualifier->withoutRepeats()->sections[1]['body'], 'the sentence with the qualifier stays');
+        $this->assertStringNotContainsString('deploy the ladder.', $qualifier->withoutRepeats()->sections[0]['body'], 'the one that adds nothing goes');
+
+        $statusLead = new Draft('Ladders', 'Ladder controls changed.', [
+            ['title' => 'A', 'body' => 'The new controls are now available to all players to deploy ladders. Deploying is quick.'],
+            ['title' => 'B', 'body' => 'The new controls are now available to all players to retract ladders. Retracting is quick.'],
+            ['title' => 'C', 'body' => 'The new controls are now available to all players to inspect ladders. Inspecting is free.'],
+        ], '');
+        $this->assertEquals($statusLead, $statusLead->withoutRepeats());
+
+        $conditions = new Draft('Controls', 'Controls changed.', [
+            ['title' => 'A', 'body' => 'The new controls are now available to all players when climbing ladders. Climbing is quick.'],
+            ['title' => 'B', 'body' => 'The new controls are now available to all players whenever crossing rooftops. Crossing is quick.'],
+            ['title' => 'C', 'body' => 'The new controls are now available to all players using fire escapes. Escaping is free.'],
+        ], '');
+        $this->assertEquals($conditions, $conditions->withoutRepeats(), 'a condition after a status phrase is a fact');
+
+        $notVsCan = new Draft('Ladders', 'Ladder controls changed. Players do not retract the ladder during combat.', [
+            ['title' => 'Ladders', 'body' => 'Players can retract the ladder during combat. The HUD button still works.'],
+        ], '');
+        $this->assertEquals($notVsCan, $notVsCan->withoutRepeats(), '"do not" is a different fact from "can"');
+
+        $twoRestrictions = new Draft('Ladders', 'Ladder controls changed. Players cannot retract the ladder during combat.', [
+            ['title' => 'Ladders', 'body' => 'Players cannot deploy the ladder during combat. The HUD button still works.'],
+        ], '');
+        $this->assertEquals($twoRestrictions, $twoRestrictions->withoutRepeats());
+
+        // A real copy still goes: the section's sentence says everything the opening's does.
+        $copy = new Draft('NanoUI', 'NanoUI got faster. This change reduces unnecessary data transfer and improves performance, especially for older clients.', [
+            ['title' => 'NanoUI', 'body' => 'It now checks an MD5 hash. This reduces unnecessary data transfer and improves performance, especially for older clients.'],
+        ], '');
+        $this->assertSame('NanoUI got faster.', $copy->withoutRepeats()->intro);
+    }
+
+    public function testKeepsWhatIsSaidOnlyOnce(): void
+    {
+        // A lead naming the main change, related sections that share words but not facts, a list, and a lone closing line.
+        $draft = Draft::fromMarkdown(<<<'MD'
+            # Kerosene lamps light Civ13's towns
+            Kerosene and gas lamps now light Civ13's 19th-century towns. It was a week for builders.
+
+            ## Lighting
+            Kerosene and gas lamps are built from the Factories research tree and burn fuel to give light.
+            - Gas lamps need a gas main.
+            - Kerosene lamps need refilling.
+
+            ## Power
+            Rectifiers convert AC power to DC power for the grid. Inverters convert DC power back to AC power for the grid. This change is now fully integrated into the game and should be visible to all players.
+            MD);
+
+        $this->assertEquals($draft, $draft->withoutRepeats());
+
+        $allPreview = new Draft('Lamps', 'Kerosene and gas lamps are built from the Factories research tree.', [['title' => 'Lighting', 'body' => 'Kerosene and gas lamps are built from the Factories research tree and burn fuel to give light.']], '');
+        $this->assertSame('Kerosene and gas lamps are built from the Factories research tree.', $allPreview->withoutRepeats()->intro, 'the opening keeps a sentence');
+    }
+
     public function testDropsPullRequestNumbersThatOnlyFillSpace(): void
     {
         $cases = [
