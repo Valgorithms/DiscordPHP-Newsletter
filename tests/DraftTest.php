@@ -88,6 +88,11 @@ final class DraftTest extends TestCase
         ], '');
         $this->assertEquals($conditions, $conditions->withoutRepeats(), 'a condition after a status phrase is a fact');
 
+        $notVsCan = new Draft('Ladders', 'Ladder controls changed. Players do not retract the ladder during combat.', [
+            ['title' => 'Ladders', 'body' => 'Players can retract the ladder during combat. The HUD button still works.'],
+        ], '');
+        $this->assertEquals($notVsCan, $notVsCan->withoutRepeats(), '"do not" is a different fact from "can"');
+
         $twoRestrictions = new Draft('Ladders', 'Ladder controls changed. Players cannot retract the ladder during combat.', [
             ['title' => 'Ladders', 'body' => 'Players cannot deploy the ladder during combat. The HUD button still works.'],
         ], '');
