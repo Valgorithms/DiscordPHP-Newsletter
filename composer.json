@@ -26,6 +26,7 @@
         "ext-zlib": "*",
         "discord-php/http": "dev-master as 10.9.10",
         "team-reflex/discord-php": "dev-master",
+        "valgorithms/rigmesh-client-php": "^0.1 || dev-master",
         "valgorithms/rigmesh-discord": "dev-master",
         "valgorithms/rigmesh-protocol": "dev-master",
         "valgorithms/rigmesh-ram": "dev-master",
@@ -65,6 +66,10 @@
     "minimum-stability": "dev",
     "prefer-stable": true,
     "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/Valgorithms/rigmesh-client-php.git"
+        },
         {
             "type": "vcs",
             "url": "https://github.com/Valgorithms/rigmesh-protocol.git"
