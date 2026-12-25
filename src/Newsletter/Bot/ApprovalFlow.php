@@ -24,6 +24,7 @@ use Discord\Parts\Interactions\Interaction;
 use Discord\Parts\User\User;
 use Discord\WebSockets\Event;
 use Newsletter\Draft;
+use Newsletter\Mesh\MeshAuditTrail;
 use Newsletter\OpenCollectiveDrafts;
 use Newsletter\Pipeline;
 use Newsletter\RedditPublisher;
@@ -83,6 +84,7 @@ final class ApprovalFlow
         private readonly string $footer = '',
         private readonly ?TelegramPublisher $telegram = null,
         private readonly ?OpenCollectiveDrafts $collective = null,
+        private readonly ?MeshAuditTrail $audit = null,
     ) {}
 
     public function register(): void
@@ -99,7 +101,14 @@ final class ApprovalFlow
     public function generate(Window $window, bool $manual = false): PromiseInterface
     {
         return $this->pipeline->run($window, $manual)
-            ->then(fn(array $edition) => $this->sendForApproval($edition));
+            ->then(function (array $edition) use ($manual): PromiseInterface {
+                $this->audit?->record($manual ? $this->ownerId : 'system', 'newsletter.generate', 'control', 'ok', [
+                    'edition_key' => (string) ($edition['key'] ?? ''),
+                    'manual' => $manual,
+                ]);
+
+                return $this->sendForApproval($edition);
+            });
     }
 
     /**
@@ -160,7 +169,12 @@ final class ApprovalFlow
                 unset($edition['posting']);
                 $this->state->putEdition($edition);
                 $this->state->recordPublished($edition);
-                $this->dm($count > 1
+                $this->audit?->record($this->ownerId, 'newsletter.approve', 'control', 'ok', [
+                    'edition_key' => (string) $edition['key'],
+                    'revision' => (int) ($edition['revision'] ?? 1),
+                    'parts' => $count,
+                ]);
+                $this->notify($count > 1
                     ? "✅ Posted the {$edition['key']} newsletter in {$count} parts:\n" . implode("\n", array_map(static fn(int $i, Message $m) => '• Part ' . ($i + 1) . ": {$m->link}", array_keys($posted), $posted))
                     : "✅ Posted the {$edition['key']} newsletter: {$posted[0]->link}");
                 $this->logger->info("Edition {$edition['key']} posted" . ($count > 1 ? " in {$count} parts" : ''));
@@ -237,6 +251,9 @@ final class ApprovalFlow
         return $this->exclusive($key, function (array $edition): PromiseInterface {
             $edition['status'] = StateStore::STATUS_REJECTED;
             $this->state->putEdition($edition);
+            $this->audit?->record($this->ownerId, 'newsletter.reject', 'control', 'ok', [
+                'edition_key' => (string) $edition['key'],
+            ]);
 
             return $this->dm("🗑️ Skipped the {$edition['key']} newsletter. Nothing was posted.");
         });
@@ -254,7 +271,7 @@ final class ApprovalFlow
             $edition['status'] = StateStore::STATUS_REVISING;
             $edition['history'][] = ['at' => date(DATE_ATOM), 'instructions' => $instructions];
             $this->state->putEdition($edition);
-            $this->dm("✏️ Revising the {$edition['key']} draft with your notes… (the local model can take a minute)");
+            $this->notify("✏️ Revising the {$edition['key']} draft with your notes… (the local model can take a minute)");
 
             $reports = array_map(static fn(array $r) => SourceReport::fromArray($r), (array) ($edition['reports'] ?? []));
 
@@ -263,12 +280,19 @@ final class ApprovalFlow
                     $edition['draft'] = $draft->toArray();
                     $edition['revision']++;
                     $this->state->putEdition($edition);
+                    $this->audit?->record($this->ownerId, 'newsletter.revise', 'control', 'ok', [
+                        'edition_key' => (string) $edition['key'],
+                        'revision' => (int) $edition['revision'],
+                    ]);
 
                     return $this->sendForApproval($edition);
                 }, function (\Throwable $e) use ($edition): PromiseInterface {
                     $edition['status'] = StateStore::STATUS_PENDING;
                     $this->state->putEdition($edition);
-                    $this->dm("⚠️ I couldn't apply those edits ({$e->getMessage()}). Revision {$edition['revision']} is still waiting: reply again, or approve it as is.");
+                    $this->audit?->record($this->ownerId, 'newsletter.revise', 'control', 'error', [
+                        'edition_key' => (string) $edition['key'],
+                    ]);
+                    $this->notify("⚠️ I couldn't apply those edits ({$e->getMessage()}). Revision {$edition['revision']} is still waiting: reply again, or approve it as is.");
 
                     return reject($e);
                 });
@@ -286,7 +310,7 @@ final class ApprovalFlow
         return $this->exclusive($key, function (array $edition): PromiseInterface {
             $edition['status'] = StateStore::STATUS_REVISING;
             $this->state->putEdition($edition);
-            $this->dm("✍️ Rewriting the {$edition['key']} draft from scratch… (the local model can take a few minutes)");
+            $this->notify("✍️ Rewriting the {$edition['key']} draft from scratch… (the local model can take a few minutes)");
             $reports = array_map(static fn(array $r) => SourceReport::fromArray($r), (array) ($edition['reports'] ?? []));
 
             return $this->writer->write($this->window($edition), $reports, $this->pipeline->previous($edition['key']))->then(function (array $written) use ($edition): PromiseInterface {
@@ -295,6 +319,10 @@ final class ApprovalFlow
                 $edition['fallback'] = $written['fallback'];
                 $edition['revision']++;
                 $this->state->putEdition($edition);
+                $this->audit?->record($this->ownerId, 'newsletter.rewrite', 'control', 'ok', [
+                    'edition_key' => (string) $edition['key'],
+                    'revision' => (int) $edition['revision'],
+                ]);
 
                 return $this->sendForApproval($edition);
             }, function (\Throwable $e) use ($edition): PromiseInterface {
@@ -362,15 +390,15 @@ final class ApprovalFlow
 
             return;
         }
-        $submit->acknowledge();
+        $submit->acknowledge()->then(null, fn(\Throwable $e) => $this->logger->warning("Could not acknowledge edit modal: {$e->getMessage()}"));
 
         $instructions = trim((string) self::submittedValue($submit->data->components ?? [], 'instructions'));
         $edition = $this->state->edition($key);
         if ($instructions === '') {
             $this->logger->warning("The edit box for {$key} arrived without text");
-            $this->dm('⚠️ Your edits arrived empty, so nothing changed. Reply to the draft with them in plain words instead.');
+            $this->notify('⚠️ Your edits arrived empty, so nothing changed. Reply to the draft with them in plain words instead.');
         } elseif ($edition === null || $edition['status'] !== StateStore::STATUS_PENDING) {
-            $this->dm("That draft is " . ($edition['status'] ?? 'gone') . ', so the edits were not applied.');
+            $this->notify('That draft is ' . ($edition['status'] ?? 'gone') . ', so the edits were not applied.');
         } else {
             $this->logger->info("Edits requested for {$key}");
             $this->revise($key, $instructions)->then(null, fn(\Throwable $e) => $this->logger->warning("Revision failed: {$e->getMessage()}"));
@@ -450,11 +478,11 @@ final class ApprovalFlow
                 // Only an unambiguous "approve" posts; an approval the model merely inferred asks first.
                 ReplyInterpreter::APPROVE => $reply['via'] === 'quick'
                     ? $this->approve($key)->then(null, fn(\Throwable $e) => $this->fail('post', $e))
-                    : $message->reply('Sounds like a yes. Reply `approve` (or press ✅ on the draft) and I\'ll post it.'),
+                    : $message->reply('Sounds like a yes. Reply `approve` (or press ✅ on the draft) and I\'ll post it.')->then(null, fn(\Throwable $e) => $this->logger->warning("Could not send approval confirmation: {$e->getMessage()}")),
                 ReplyInterpreter::REJECT => $this->reject($key)->then(null, fn(\Throwable $e) => $this->fail('skip', $e)),
                 default => $this->revise($key, $reply['instructions'])->then(null, fn(\Throwable $e) => $this->logger->warning("Revision failed: {$e->getMessage()}")),
             };
-        });
+        }, fn(\Throwable $e) => $this->logger->warning("Reply handling failed: {$e->getMessage()}"));
     }
 
     private function command(Message $message, string $command, string $argument = ''): void
@@ -566,13 +594,23 @@ final class ApprovalFlow
         }
         $chain->then(function () use ($key, $ids): void {
             $edition = $this->state->edition($key);
+            if ($edition === null) {
+                return;
+            }
             $edition['crossposted'] = true;
             $this->state->putEdition($edition);
+            $this->audit?->record('system', 'newsletter.publish.crosspost', 'control', 'ok', [
+                'edition_key' => $key,
+                'parts' => count($ids),
+            ]);
             $this->logger->info("Edition {$key} published to following servers" . (count($ids) > 1 ? ' (' . count($ids) . ' parts)' : ''));
-            $this->dm("📣 Published the {$key} newsletter to the servers that follow the channel.");
+            $this->notify("📣 Published the {$key} newsletter to the servers that follow the channel.");
         }, function (\Throwable $e) use ($key): void {
+            $this->audit?->record('system', 'newsletter.publish.crosspost', 'control', 'error', [
+                'edition_key' => $key,
+            ]);
             $this->logger->warning("Could not publish edition {$key} to following servers: {$e->getMessage()}");
-            $this->dm("⚠️ Posted, but could not publish the {$key} newsletter to following servers ({$e->getMessage()}). Send `!publish {$key}` to try again.");
+            $this->notify("⚠️ Posted, but could not publish the {$key} newsletter to following servers ({$e->getMessage()}). Send `!publish {$key}` to try again.");
         });
     }
 
@@ -589,6 +627,9 @@ final class ApprovalFlow
         }
         $this->reddit->publish($edition, $this->window($edition), $this->footer)->then(function (array $results) use ($key): void {
             $edition = $this->state->edition($key);
+            if ($edition === null) {
+                return;
+            }
             $lines = [];
             foreach ($results as $target => $post) {
                 $where = RedditPublisher::display($target);
@@ -601,8 +642,16 @@ final class ApprovalFlow
             }
             $this->state->putEdition($edition);
             $failed = count(array_filter($results, static fn($p) => isset($p['error'])));
+            $this->audit?->record('system', 'newsletter.publish.reddit', 'control', $failed > 0 ? 'partial' : 'ok', [
+                'edition_key' => $key,
+                'targets' => count($results),
+                'failed' => $failed,
+            ]);
             $this->logger->info("Reddit publishing for {$key}: " . (count($results) - $failed) . ' done, ' . $failed . ' failed');
-            $this->dm("🟠 Reddit publishing for {$key}:\n" . implode("\n", $lines) . ($failed ? "\nSend `!publish {$key}` to retry." : ''));
+            $this->notify("🟠 Reddit publishing for {$key}:\n" . implode("\n", $lines) . ($failed ? "\nSend `!publish {$key}` to retry." : ''));
+        }, function (\Throwable $e) use ($key): void {
+            $this->logger->warning("Reddit publishing for {$key} failed: {$e->getMessage()}");
+            $this->audit?->record('system', 'newsletter.publish.reddit', 'control', 'error', ['edition_key' => $key]);
         });
     }
 
@@ -619,6 +668,9 @@ final class ApprovalFlow
         }
         $this->telegram->publish($edition, $this->window($edition), $this->footer)->then(function (array $results) use ($key): void {
             $edition = $this->state->edition($key);
+            if ($edition === null) {
+                return;
+            }
             $lines = [];
             foreach ($results as $chat => $post) {
                 if (isset($post['error'])) {
@@ -630,8 +682,16 @@ final class ApprovalFlow
             }
             $this->state->putEdition($edition);
             $failed = count(array_filter($results, static fn($p) => isset($p['error'])));
+            $this->audit?->record('system', 'newsletter.publish.telegram', 'control', $failed > 0 ? 'partial' : 'ok', [
+                'edition_key' => $key,
+                'targets' => count($results),
+                'failed' => $failed,
+            ]);
             $this->logger->info("Telegram publishing for {$key}: " . (count($results) - $failed) . ' done, ' . $failed . ' failed');
-            $this->dm("✈️ Telegram publishing for {$key}:\n" . implode("\n", $lines) . ($failed ? "\nSend `!publish {$key}` to retry." : ''));
+            $this->notify("✈️ Telegram publishing for {$key}:\n" . implode("\n", $lines) . ($failed ? "\nSend `!publish {$key}` to retry." : ''));
+        }, function (\Throwable $e) use ($key): void {
+            $this->logger->warning("Telegram publishing for {$key} failed: {$e->getMessage()}");
+            $this->audit?->record('system', 'newsletter.publish.telegram', 'control', 'error', ['edition_key' => $key]);
         });
     }
 
@@ -653,9 +713,19 @@ final class ApprovalFlow
         }
         $this->site->publish($edition, $this->window($edition))->then(function (array $lines) use ($key): void {
             $edition = $this->state->edition($key);
+            if ($edition === null) {
+                return;
+            }
             $edition['site'] = ['published_at' => date(DATE_ATOM), 'results' => $lines];
             $this->state->putEdition($edition);
-            $this->dm("🌐 Website publishing for {$key} (each site rebuilds in a few minutes):\n" . implode("\n", array_map(static fn($l) => "• {$l}", $lines)));
+            $this->audit?->record('system', 'newsletter.publish.sites', 'control', 'ok', [
+                'edition_key' => $key,
+                'targets' => count($lines),
+            ]);
+            $this->notify("🌐 Website publishing for {$key} (each site rebuilds in a few minutes):\n" . implode("\n", array_map(static fn($l) => "• {$l}", $lines)));
+        }, function (\Throwable $e) use ($key): void {
+            $this->logger->warning("Website publishing for {$key} failed: {$e->getMessage()}");
+            $this->audit?->record('system', 'newsletter.publish.sites', 'control', 'error', ['edition_key' => $key]);
         });
     }
 
@@ -692,10 +762,16 @@ final class ApprovalFlow
         return $owner->then(static fn(User $owner) => $owner->sendMessage($message));
     }
 
+    /** Fire-and-forget DM that logs failures instead of leaking unhandled rejections. */
+    private function notify(MessageBuilder|string $message): void
+    {
+        $this->dm($message)->then(null, fn(\Throwable $e) => $this->logger->warning("Could not DM owner: {$e->getMessage()}"));
+    }
+
     private function fail(string $what, \Throwable $e): void
     {
         $this->logger->warning("Could not {$what}: {$e->getMessage()}");
-        $this->dm("⚠️ Could not {$what}: {$e->getMessage()}");
+        $this->notify("⚠️ Could not {$what}: {$e->getMessage()}");
     }
 
     /** @param array<string, mixed> $edition */

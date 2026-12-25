@@ -44,7 +44,7 @@ final class EvalTest extends TestCase
     {
         $draft = Draft::fromMarkdown("# Kerosene and gas lamps light Civ13's towns\nCiv13's 19th-century towns can now be lit with kerosene and gas lamps.\n\n## Lighting\nThe Factories research unlocks kerosene wall and table lamps, which burn kerosene from a refillable reservoir, and gas street lamps, which need a gas main.\n\n## Faster NanoUI\nNanoUI no longer pushes the full state when nothing changed: it compares an MD5 hash of the last update first.\n\n## Fire escapes, text review and power\nClicking the landing tile now lowers or raises a fire escape's drop ladder. Reviewers see every new or changed player-facing string. Phase 6 of the power grid adds rectifiers, inverters and HVDC converter stations that can join two AC grids that are not synchronised.\n\n— See you tomorrow");
 
-        $graded = (new Grader())->grade($this->case(), $draft, $draft, null, 1200);
+        $graded = new Grader()->grade($this->case(), $draft, $draft, null, 1200);
 
         $this->assertSame(1.0, $graded['score'], json_encode($graded['checks']));
     }
@@ -55,7 +55,7 @@ final class EvalTest extends TestCase
         $raw = Draft::fromMarkdown("# NanoUI Efficiency Boost and New Light Fixtures Now Live\nIt was a busy day. NanoUI now checks an MD5 hash before sending updates, cutting traffic by 40%.\n\n## NanoUI\nNanoUI now checks an MD5 hash before sending updates, cutting traffic by 40%. {$stock}\n\n## Lamps\nKerosene and gas lamps were added in Civ13/Civ13#8562. {$stock}\n\n## Ladders\nThe drop ladder deploys with a click. {$stock}");
         $final = $raw->withoutReferences()->withoutRepeats();
 
-        $checks = (new Grader())->grade($this->case(), $raw, $final, null, 1200)['checks'];
+        $checks = new Grader()->grade($this->case(), $raw, $final, null, 1200)['checks'];
 
         $this->assertLessThan(1, $checks['duplication']['score'], 'repeated sentences and the stock line');
         $this->assertSame(0.0, $checks['references']['score']);
@@ -69,13 +69,13 @@ final class EvalTest extends TestCase
     {
         // From the first baseline run: every section closed with its status, in new words each time.
         $draft = Draft::fromMarkdown("# Civ13 lamps\nCiv13 gets kerosene lamps.\n\n## NanoUI\nNanoUI skips unchanged updates. The change has been merged and is live.\n\n## Lamps\nKerosene lamps come from the Factories research. The feature is fully implemented and available to all players.\n\n## Ladders\nClicking the landing tile lowers the ladder. The update is live and ready for use.\n\n## Text review\nReviewers see every changed string. The feature is fully implemented.");
-        $checks = (new Grader())->grade($this->case(), $draft, $draft, null, 1200)['checks'];
+        $checks = new Grader()->grade($this->case(), $draft, $draft, null, 1200)['checks'];
 
         $this->assertSame(round(1 - 3 / 9, 4), $checks['duplication']['score'], $checks['duplication']['detail']);
 
         $speculation = Draft::fromMarkdown("# Civ13 scarecrows\nCiv13 scarecrows now work on snow. Factorio got 2 hours of play; this suggests that players are still finding enjoyment in it, and it remains popular. No in-game changes were made.");
-        $this->assertStringContainsString('speculation', (new Grader())->grade($this->case(), $speculation, $speculation, null, 1200)['checks']['padding']['detail']);
-        $this->assertStringNotContainsString('generic', (new Grader())->grade($this->case(), $speculation, $speculation, null, 1200)['checks']['padding']['detail'], '"in-game changes" is not hype');
+        $this->assertStringContainsString('speculation', new Grader()->grade($this->case(), $speculation, $speculation, null, 1200)['checks']['padding']['detail']);
+        $this->assertStringNotContainsString('generic', new Grader()->grade($this->case(), $speculation, $speculation, null, 1200)['checks']['padding']['detail'], '"in-game changes" is not hype');
     }
 
     public function testInventedSectionsAreCaught(): void
@@ -84,7 +84,7 @@ final class EvalTest extends TestCase
         $case = EvalCase::fromArray(json_decode((string) file_get_contents(dirname(__DIR__) . '/eval/cases/light-day.json'), true));
         $draft = Draft::fromMarkdown("# Scarecrows protect winter crops in Civ13\nCiv13 scarecrows now work on snowy farmland.\n\n## Civ13: scarecrows in winter\nScarecrows ignored crows on snow-covered farmland tiles, so winter crops were eaten. They now work on snowy farmland too.\n\n## Valithor Bot: Enhancements for Community Interaction\nThe Valithor bot has undergone several enhancements aimed at improving community interaction and support.\n\n## Valithor Server Tools: Enhanced Monitoring and Analytics\nThe Valithor server tools have seen several enhancements aimed at improving monitoring and analytics capabilities.");
 
-        $check = (new Grader())->grade($case, $draft, $draft, null, 1200)['checks']['grounding'];
+        $check = new Grader()->grade($case, $draft, $draft, null, 1200)['checks']['grounding'];
 
         $this->assertSame(round(1 - 2 / 3, 4), $check['score'], $check['detail']);
         $this->assertStringContainsString('Valithor Server Tools', $check['detail']);
@@ -114,7 +114,7 @@ final class EvalTest extends TestCase
         $case = EvalCase::fromArray(json_decode((string) file_get_contents(dirname(__DIR__) . '/eval/cases/discordphp-release.json'), true));
         $draft = Draft::fromMarkdown("# DiscordPHP v10.72.1 ends the wmic warnings\nDiscordPHP v10.72.1 is released and live: Windows bots no longer print wmic warnings at startup.");
 
-        $this->assertSame(1.0, (new Grader())->grade($case, $draft, $draft, null, 1200)['checks']['unsupported_status']['score']);
+        $this->assertSame(1.0, new Grader()->grade($case, $draft, $draft, null, 1200)['checks']['unsupported_status']['score']);
     }
 
     public function testAReleaseOnlySupportsLiveClaimsAboutItsOwnProject(): void
@@ -142,7 +142,7 @@ final class EvalTest extends TestCase
     {
         $draft = Draft::fromMarkdown("# x\ny");
 
-        $this->assertSame(0.0, (new Grader())->grade($this->case(), $draft, $draft, 'the model returned an empty reply', 1200)['score']);
+        $this->assertSame(0.0, new Grader()->grade($this->case(), $draft, $draft, 'the model returned an empty reply', 1200)['score']);
     }
 
     public function testRunsEachCaseWithItsSeedAndScoresTheModelsOwnDraft(): void

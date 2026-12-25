@@ -142,7 +142,7 @@ final class DraftTest extends TestCase
             'Our #1 priority stays the same, C# bots work, and 16x16 panels hang on walls.' => 'Our #1 priority stays the same, C# bots work, and 16x16 panels hang on walls.',
         ];
         foreach ($cases as $in => $out) {
-            $draft = (new Draft('Winter farming', 'An intro.', [['title' => 'Civ13', 'body' => $in]], 'Bye'))->withoutReferences();
+            $draft = new Draft('Winter farming', 'An intro.', [['title' => 'Civ13', 'body' => $in]], 'Bye')->withoutReferences();
             $this->assertSame($out, $draft->sections[0]['body'], $in);
         }
 

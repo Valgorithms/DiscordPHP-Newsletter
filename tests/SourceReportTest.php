@@ -23,7 +23,7 @@ final class SourceReportTest extends TestCase
         $this->assertTrue($failed->isEmpty());
         $this->assertStringContainsString('(activity data unavailable)', $failed->toPromptText());
         $this->assertStringNotContainsString('(no activity', $failed->toPromptText());
-        $this->assertStringContainsString('(no activity recorded)', (new SourceReport('github', 'GitHub'))->toPromptText());
+        $this->assertStringContainsString('(no activity recorded)', new SourceReport('github', 'GitHub')->toPromptText());
     }
 
     public function testOmittedItemsAreNotAssumedToBeSimilar(): void

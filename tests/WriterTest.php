@@ -89,7 +89,7 @@ final class WriterTest extends TestCase
         // Edits the owner asks for are theirs: a number they ask to add stays.
         $this->prompts = [];
         $asked = "# Winter farming\nCrops now survive winter (Civ13/Civ13#8556).";
-        $revised = self::settle((new Writer($this->fakeLlm([$asked]), 'Valithor'))->revise(Draft::fromMarkdown($draft), 'Cite Civ13/Civ13#8556', []));
+        $revised = self::settle(new Writer($this->fakeLlm([$asked]), 'Valithor')->revise(Draft::fromMarkdown($draft), 'Cite Civ13/Civ13#8556', []));
         $this->assertStringContainsString('Civ13/Civ13#8556', $revised->intro);
         $this->assertStringContainsString('unless they ask for them', $this->prompts[0]);
     }
@@ -191,11 +191,11 @@ final class WriterTest extends TestCase
         $this->assertStringContainsString('must not be presented as today', (string) preg_replace('/\s+/', ' ', $this->prompts[2]));
 
         $this->prompts = [];
-        self::settle((new Writer($this->fakeLlm(['notes', self::DRAFT]), 'Valithor', factCheck: false))->write($this->window(), $this->reports()));
+        self::settle(new Writer($this->fakeLlm(['notes', self::DRAFT]), 'Valithor', factCheck: false)->write($this->window(), $this->reports()));
         $this->assertStringNotContainsString('Earlier editions', $this->prompts[1], 'nothing to say before the first edition');
 
         $this->prompts = [];
-        self::settle((new Writer($this->fakeLlm([self::DRAFT]), 'Valithor'))->revise(Draft::fromLlmJson(self::DRAFT), 'Shorter', [], $previous));
+        self::settle(new Writer($this->fakeLlm([self::DRAFT]), 'Valithor')->revise(Draft::fromLlmJson(self::DRAFT), 'Shorter', [], $previous));
         $this->assertStringContainsString('Caches get smarter', $this->prompts[0]);
     }
 

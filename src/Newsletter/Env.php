@@ -32,8 +32,9 @@ final class Env
         if (is_file($baseDir . '/.env')) {
             return $baseDir . '/.env';
         }
-        if (is_file(getcwd() . '/.env')) {
-            return getcwd() . '/.env';
+        $cwd = getcwd();
+        if (is_string($cwd) && is_file($cwd . '/.env')) {
+            return $cwd . '/.env';
         }
 
         return null;
@@ -64,7 +65,7 @@ final class Env
             if (strlen($value) >= 2 && ($value[0] === '"' || $value[0] === "'") && $value[-1] === $value[0]) {
                 $value = substr($value, 1, -1);
             }
-            if ($name !== '' && ! array_key_exists($name, $_ENV)) {
+            if ($name !== '' && getenv($name) === false && ! array_key_exists($name, $_ENV)) {
                 putenv("{$name}={$value}");
             }
         }

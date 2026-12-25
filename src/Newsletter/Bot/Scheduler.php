@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Newsletter\Bot;
 
+use Newsletter\Mesh\MeshAuditTrail;
 use Newsletter\StateStore;
 use Newsletter\Window;
 use Psr\Log\LoggerInterface;
@@ -46,6 +47,7 @@ final class Scheduler
         private readonly \DateTimeZone $tz,
         private readonly LoggerInterface $logger,
         private readonly bool $catchUp = true,
+        private readonly ?MeshAuditTrail $audit = null,
     ) {
         if (! preg_match('/^([01]?\d|2[0-3]):[0-5]\d$/', $time)) {
             throw new \InvalidArgumentException("NEWSLETTER_TIME must be HH:MM, got \"{$time}\".");
@@ -104,7 +106,13 @@ final class Scheduler
     {
         // Claim the window up front so a slow model or a crash cannot double-cover it.
         $this->state->setLastWindowEnd($window->end);
+        $this->audit?->record('system', 'newsletter.schedule', 'control', 'started', [
+            'window_key' => $window->key(),
+        ]);
         ($this->generate)($window)->then(null, function (\Throwable $e) use ($window): void {
+            $this->audit?->record('system', 'newsletter.schedule', 'control', 'error', [
+                'window_key' => $window->key(),
+            ]);
             $this->logger->error("Newsletter for {$window->key()} failed: {$e->getMessage()}");
         });
     }

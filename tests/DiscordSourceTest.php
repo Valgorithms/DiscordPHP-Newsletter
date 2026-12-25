@@ -46,7 +46,7 @@ final class DiscordSourceTest extends TestCase
             ['type' => 'pulse', 'guild' => 'DiscordPHP', 'messages' => 40, 'joins' => 2, 'leaves' => 0, 'channels' => ['support' => 30, 'general' => 10]],
             ['type' => 'pulse', 'guild' => 'DiscordPHP', 'messages' => 10, 'joins' => 1, 'leaves' => 1, 'channels' => ['support' => 10]],
         ];
-        $report = (new DiscordSource(new DiscordActivityLog(self::tempFile('unused'))))->report($entries, ['[DiscordPHP] moderation: member ban add → spammer']);
+        $report = new DiscordSource(new DiscordActivityLog(self::tempFile('unused')))->report($entries, ['[DiscordPHP] moderation: member ban add → spammer']);
 
         $this->assertSame([
             '[DiscordPHP #support] started thread "Voice rewrite"',

@@ -25,7 +25,7 @@ final class PublishedWindowTest extends TestCase
     private function edition(string $key, string $end, string $status = StateStore::STATUS_POSTED): array
     {
         return ['key' => $key, 'status' => $status, 'window' => $this->window('2026-10-11T00:00:00-04:00', $end)->toArray(),
-            'draft' => (new Draft('Earlier fix', 'I fixed invite parsing.', []))->toArray(), 'posted_at' => '2026-10-11T14:00:00-04:00'];
+            'draft' => new Draft('Earlier fix', 'I fixed invite parsing.', [])->toArray(), 'posted_at' => '2026-10-11T14:00:00-04:00'];
     }
 
     public function testCutoffSurvivesPruningRestartAndOutOfOrderPublication(): void

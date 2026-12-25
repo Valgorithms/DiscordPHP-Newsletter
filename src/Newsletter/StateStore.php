@@ -144,7 +144,10 @@ final class StateStore
     public function pruneEditions(int $days = 30): void
     {
         $cutoff = date(DATE_ATOM, time() - $days * 86400);
-        $editions = array_filter((array) $this->get('editions', []), static fn($e) => ($e['created_at'] ?? '') >= $cutoff);
+        $editions = array_filter(
+            (array) $this->get('editions', []),
+            static fn($e) => is_array($e) && ($e['created_at'] ?? '') >= $cutoff,
+        );
         $this->set('editions', $editions);
     }
 
@@ -244,10 +247,14 @@ final class StateStore
         $latest = is_string($saved) ? new \DateTimeImmutable($saved) : null;
         // Existing installations have posted editions but no separate cutoff yet.
         foreach ((array) $this->get('editions', []) as $edition) {
-            if (!is_array($edition) || ($edition['status'] ?? null) !== self::STATUS_POSTED || !isset($edition['window']['end'])) {
+            if (! is_array($edition) || ($edition['status'] ?? null) !== self::STATUS_POSTED || ! is_string($edition['window']['end'] ?? null)) {
                 continue;
             }
-            $end = new \DateTimeImmutable($edition['window']['end']);
+            try {
+                $end = new \DateTimeImmutable($edition['window']['end']);
+            } catch (\Throwable) {
+                continue;
+            }
             if ($latest === null || $end > $latest) {
                 $latest = $end;
             }
@@ -282,12 +289,25 @@ final class StateStore
 
     private function save(): void
     {
-        $dir = dirname($this->path);
-        if (! is_dir($dir)) {
-            mkdir($dir, 0o775, true);
+        clearstatcache(true, $this->path);
+        if (is_link($this->path)) {
+            throw new \RuntimeException("State file path must not be a symlink: {$this->path}");
         }
-        $tmp = $this->path . '.tmp';
-        file_put_contents($tmp, json_encode($this->data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
-        rename($tmp, $this->path);
+        $dir = dirname($this->path);
+        if (! is_dir($dir) && ! @mkdir($dir, 0o775, true) && ! is_dir($dir)) {
+            throw new \RuntimeException("Could not create state directory: {$dir}");
+        }
+        $encoded = json_encode($this->data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $tmp = $this->path . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        if (file_put_contents($tmp, $encoded) === false) {
+            @unlink($tmp);
+
+            throw new \RuntimeException("Could not write temporary state file: {$tmp}");
+        }
+        if (! @rename($tmp, $this->path)) {
+            @unlink($tmp);
+
+            throw new \RuntimeException("Could not replace state file: {$this->path}");
+        }
     }
 }

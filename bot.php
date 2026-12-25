@@ -20,9 +20,12 @@ use Monolog\Level;
 use Monolog\Logger;
 use Newsletter\Bot\ActivityRecorder;
 use Newsletter\Bot\ApprovalFlow;
+use Newsletter\Bot\MeshCommand;
 use Newsletter\Bot\Scheduler;
 use Newsletter\Env;
 use Newsletter\Http\Dns;
+use Newsletter\Mesh\MeshConfig;
+use Newsletter\Mesh\MeshRuntime;
 use Newsletter\Pipeline;
 use Newsletter\ReplyInterpreter;
 use Newsletter\Services;
@@ -86,7 +89,19 @@ if (Env::flag('DISCORD_TRACK_MEMBERS', false)) {
     $intents |= Intents::GUILD_MEMBERS; // privileged: enable "Server Members Intent" in the developer portal
 }
 
-$discord = new Discord([
+$statePath = $baseDir . '/var/state.json';
+$activityLogPath = $baseDir . '/var/discord-activity.jsonl';
+$meshConfig = MeshConfig::fromEnv();
+$mesh = MeshRuntime::create(
+    config: $meshConfig,
+    baseDir: $baseDir,
+    ownerId: $ownerId,
+    statePath: $statePath,
+    activityLogPath: $activityLogPath,
+    logger: $logger,
+);
+
+$discordOptions = [
     'token' => $token,
     'logger' => $logger,
     'intents' => $intents,
@@ -94,14 +109,18 @@ $discord = new Discord([
     'disableVoiceClient' => true,
     // One nameserver lookup for the whole bot, instead of one per connector (wmic on Windows).
     ...Dns::discordOptions(),
-]);
+];
+if ($mesh->cacheConfig() !== null) {
+    $discordOptions['cache'] = $mesh->cacheConfig();
+}
+$discord = new Discord($discordOptions);
 
 set_rejection_handler(static fn(Throwable $e) => $logger->warning("Unhandled rejection: {$e->getMessage()} [{$e->getFile()}:{$e->getLine()}]"));
 
 // --- services --------------------------------------------------------------------
 
-$state = new StateStore($baseDir . '/var/state.json');
-$activityLog = new DiscordActivityLog($baseDir . '/var/discord-activity.jsonl');
+$state = new StateStore($statePath);
+$activityLog = new DiscordActivityLog($activityLogPath);
 $ollama = Services::ollama($discord->getLoop());
 $writer = Services::writer($ollama, $logger);
 Services::checkOllama($ollama, $logger);
@@ -123,16 +142,45 @@ $sources[] = new DiscordSource(
 );
 
 $pipeline = new Pipeline($sources, $writer, $state, $logger, Env::int('NEWSLETTER_HISTORY', Services::HISTORY));
-$flow = new ApprovalFlow($discord, $state, $pipeline, $writer, new ReplyInterpreter($ollama), $ownerId, $channelId, $tz, $logger, Services::sitePublisher($discord->getLoop(), $logger), Services::redditPublisher($discord->getLoop(), $logger), Env::string('NEWSLETTER_FOOTER') ?? Env::string('REDDIT_FOOTER') ?? '', Services::telegramPublisher($discord->getLoop(), $logger), Services::collectiveDrafts($discord->getLoop(), $logger, $writer, $state));
+$flow = new ApprovalFlow($discord, $state, $pipeline, $writer, new ReplyInterpreter($ollama), $ownerId, $channelId, $tz, $logger, Services::sitePublisher($discord->getLoop(), $logger), Services::redditPublisher($discord->getLoop(), $logger), Env::string('NEWSLETTER_FOOTER') ?? Env::string('REDDIT_FOOTER') ?? '', Services::telegramPublisher($discord->getLoop(), $logger), Services::collectiveDrafts($discord->getLoop(), $logger, $writer, $state), $mesh->auditTrail());
+$meshCommand = new MeshCommand($mesh, $logger);
+
+$shutdownDone = false;
+$shutdown = static function () use (&$shutdownDone, $recorder, $mesh, $logger): void {
+    if ($shutdownDone) {
+        return;
+    }
+    $shutdownDone = true;
+    try {
+        $recorder->flush();
+    } catch (Throwable $e) {
+        $logger->warning("Failed to flush activity log on shutdown: {$e->getMessage()}");
+    }
+    $mesh->shutdown();
+};
+register_shutdown_function($shutdown);
+if (function_exists('pcntl_signal')) {
+    foreach (['SIGINT', 'SIGTERM'] as $sigName) {
+        if (defined($sigName)) {
+            $sig = constant($sigName);
+            $discord->getLoop()->addSignal($sig, static function () use ($shutdown, $discord): void {
+                $shutdown();
+                $discord->close(false);
+                $discord->getLoop()->stop();
+            });
+        }
+    }
+}
 
 // --- wiring --------------------------------------------------------------------------
 
-$discord->on('init', function (Discord $discord) use ($recorder, $flow, $state, $sources, $tz, $logger): void {
+$discord->on('init', function (Discord $discord) use ($recorder, $flow, $meshCommand, $mesh, $state, $sources, $tz, $logger): void {
     $logger->info("Logged in as {$discord->username}");
     $discord->updatePresence(new Activity($discord, ['name' => 'your day', 'type' => Activity::TYPE_WATCHING]));
 
     $recorder->register();
     $flow->register();
+    $meshCommand->register($discord);
     $state->pruneEditions();
 
     // Steam only reports lifetime playtime; hourly snapshots make daily deltas possible.
@@ -144,7 +192,7 @@ $discord->on('init', function (Discord $discord) use ($recorder, $flow, $state, 
         }
     }
 
-    (new Scheduler(
+    new Scheduler(
         $discord->getLoop(),
         $state,
         static fn(Window $window) => $flow->generate($window),
@@ -152,7 +200,8 @@ $discord->on('init', function (Discord $discord) use ($recorder, $flow, $state, 
         $tz,
         $logger,
         Env::flag('NEWSLETTER_CATCH_UP'),
-    ))->start();
+        $mesh->auditTrail(),
+    )->start();
 });
 
 $discord->run();

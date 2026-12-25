@@ -98,7 +98,8 @@ final class Renderer
                 $header .= "\n-# ⚠️ {$report['source']}: " . mb_substr((string) $error, 0, 180);
             }
         }
-        if ($last = end($edition['history'])) {
+        $history = (array) ($edition['history'] ?? []);
+        if ($last = end($history)) {
             $header .= "\n-# Last edit request: " . mb_substr((string) $last['instructions'], 0, 200);
         }
         $header = mb_substr($header, 0, self::TEXT_BUDGET);

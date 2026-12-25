@@ -21,9 +21,17 @@
         }
     ],
     "require": {
-        "php": "^8.3",
+        "php": "^8.6",
+        "ext-sodium": "*",
+        "ext-zlib": "*",
+        "discord-php/http": "dev-master as 10.9.10",
         "team-reflex/discord-php": "dev-master",
-        "discord-php/http": "dev-master as 10.9.10"
+        "valgorithms/rigmesh-discord": "dev-master",
+        "valgorithms/rigmesh-protocol": "dev-master",
+        "valgorithms/rigmesh-ram": "dev-master",
+        "valgorithms/rigmesh-security": "dev-master",
+        "valgorithms/rigmesh-storage": "dev-master",
+        "valgorithms/rigmesh-transport": "dev-master"
     },
     "require-dev": {
         "friendsofphp/php-cs-fixer": "^3",
@@ -36,6 +44,7 @@
         "cs": "php-cs-fixer fix",
         "cs-check": "php-cs-fixer fix --dry-run --diff",
         "preview": "php preview.php",
+        "rigmesh:selftest": "@php bin/rigmesh-selftest.php",
         "phpacker": [
             "@phpacker:bot",
             "@phpacker:preview"
@@ -47,6 +56,7 @@
     "scripts-descriptions": {
         "unit": "Run the unit tests (no network, no Discord, no Ollama needed).",
         "preview": "Collect today's activity and print the LLM-written draft without touching Discord.",
+        "rigmesh:selftest": "Run the Rigmesh subsystem self-tests without requiring a Discord token.",
         "phpacker": "Build standalone binaries for both entry points (bot.php and preview.php) for every platform.",
         "phpacker:bot": "Build a standalone binary for the bot (bot.php) into bin/build/bot.",
         "phpacker:preview": "Build a standalone binary for the dry run (preview.php) into bin/build/preview.",
@@ -54,6 +64,32 @@
     },
     "minimum-stability": "dev",
     "prefer-stable": true,
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/Valgorithms/rigmesh-protocol.git"
+        },
+        {
+            "type": "vcs",
+            "url": "https://github.com/Valgorithms/rigmesh-security.git"
+        },
+        {
+            "type": "vcs",
+            "url": "https://github.com/Valgorithms/rigmesh-transport.git"
+        },
+        {
+            "type": "vcs",
+            "url": "https://github.com/Valgorithms/rigmesh-storage.git"
+        },
+        {
+            "type": "vcs",
+            "url": "https://github.com/Valgorithms/rigmesh-ram.git"
+        },
+        {
+            "type": "vcs",
+            "url": "https://github.com/Valgorithms/rigmesh-discord.git"
+        }
+    ],
     "config": {
         "sort-packages": true
     },

@@ -258,7 +258,7 @@ final class OllamaClient
     private static function browserTransport(float $timeout, ?LoopInterface $loop): callable
     {
         // Keep error responses so the server's `{"error": ...}` body is readable.
-        $browser = (new Browser(Dns::connector($loop), $loop))
+        $browser = new Browser(Dns::connector($loop), $loop)
             ->withTimeout($timeout)
             ->withRejectErrorResponse(false);
 
