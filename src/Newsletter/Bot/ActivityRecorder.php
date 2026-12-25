@@ -101,7 +101,7 @@ final class ActivityRecorder
      */
     public function auditLines(Window $window): PromiseInterface
     {
-        $names = array_flip((new \ReflectionClass(Entry::class))->getConstants());
+        $names = array_flip(new \ReflectionClass(Entry::class)->getConstants());
         $lookups = [];
         foreach ($this->discord->guilds as $guild) {
             if (! $this->tracked($guild->id)) {
@@ -120,7 +120,7 @@ final class ActivityRecorder
                     }
                     $lines = [];
                     foreach ((array) ($response->audit_log_entries ?? []) as $entry) {
-                        $at = (new \DateTimeImmutable())->setTimestamp((int) getSnowflakeTimestamp((string) $entry->id));
+                        $at = new \DateTimeImmutable()->setTimestamp((int) getSnowflakeTimestamp((string) $entry->id));
                         if (! $window->contains($at)) {
                             continue;
                         }

@@ -32,11 +32,18 @@ final class DiscordActivityLog
     /** @param array<string, mixed> $data */
     public function record(string $type, array $data, ?\DateTimeImmutable $at = null): void
     {
-        $dir = dirname($this->path);
-        if (! is_dir($dir)) {
-            mkdir($dir, 0o775, true);
+        clearstatcache(true, $this->path);
+        if (is_link($this->path)) {
+            throw new \RuntimeException("Activity log path must not be a symlink: {$this->path}");
         }
-        $line = json_encode(['type' => $type, 'at' => ($at ?? new \DateTimeImmutable())->format(DATE_ATOM)] + $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $dir = dirname($this->path);
+        if (! is_dir($dir) && ! @mkdir($dir, 0o775, true) && ! is_dir($dir)) {
+            throw new \RuntimeException("Could not create activity log directory: {$dir}");
+        }
+        $line = json_encode(['type' => $type, 'at' => ($at ?? new \DateTimeImmutable())->format(DATE_ATOM)] + $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($line === false) {
+            return;
+        }
         file_put_contents($this->path, $line . "\n", FILE_APPEND | LOCK_EX);
     }
 
@@ -49,8 +56,15 @@ final class DiscordActivityLog
     {
         $entries = [];
         foreach ($this->lines() as $entry) {
-            if (isset($entry['at']) && $window->contains(new \DateTimeImmutable($entry['at']))) {
-                $entries[] = $entry;
+            if (! is_string($entry['at'] ?? null)) {
+                continue;
+            }
+            try {
+                if ($window->contains(new \DateTimeImmutable($entry['at']))) {
+                    $entries[] = $entry;
+                }
+            } catch (\Throwable) {
+                continue;
             }
         }
 
@@ -60,14 +74,37 @@ final class DiscordActivityLog
     /** Rewrites the log without entries older than `$days`. */
     public function prune(int $days = 7): void
     {
-        if (! is_file($this->path)) {
+        clearstatcache(true, $this->path);
+        if (is_link($this->path) || ! is_file($this->path)) {
             return;
         }
         $cutoff = new \DateTimeImmutable("-{$days} days");
-        $keep = array_filter($this->lines(), static fn(array $e) => isset($e['at']) && new \DateTimeImmutable($e['at']) >= $cutoff);
-        $tmp = $this->path . '.tmp';
-        file_put_contents($tmp, implode('', array_map(static fn($e) => json_encode($e, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n", $keep)));
-        rename($tmp, $this->path);
+        $keep = array_filter($this->lines(), static function (array $e) use ($cutoff): bool {
+            if (! is_string($e['at'] ?? null)) {
+                return false;
+            }
+            try {
+                return new \DateTimeImmutable($e['at']) >= $cutoff;
+            } catch (\Throwable) {
+                return false;
+            }
+        });
+        $encoded = implode('', array_map(static function (array $e): string {
+            $line = json_encode($e, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+
+            return $line === false ? '' : $line . "\n";
+        }, $keep));
+        $tmp = $this->path . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        if (file_put_contents($tmp, $encoded) === false) {
+            @unlink($tmp);
+
+            throw new \RuntimeException("Could not write temporary activity log: {$tmp}");
+        }
+        if (! @rename($tmp, $this->path)) {
+            @unlink($tmp);
+
+            throw new \RuntimeException("Could not replace activity log: {$this->path}");
+        }
     }
 
     /** @return list<array<string, mixed>> */

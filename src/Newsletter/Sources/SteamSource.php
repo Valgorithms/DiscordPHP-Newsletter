@@ -107,7 +107,7 @@ final class SteamSource implements Source
             $notes = [];
             $base = $this->snapshots->atOrBefore($window->start);
             if ($base === null && ($base = $this->snapshots->firstBetween($window->start, $window->end)) !== null) {
-                $notes[] = 'playtime only counted since ' . (new \DateTimeImmutable($base['at']))->setTimezone($window->end->getTimezone())->format('H:i') . ' (first snapshot)';
+                $notes[] = 'playtime only counted since ' . new \DateTimeImmutable($base['at'])->setTimezone($window->end->getTimezone())->format('H:i') . ' (first snapshot)';
             }
 
             if ($base !== null && new \DateTimeImmutable($base['at']) != $window->start) {
@@ -209,7 +209,7 @@ final class SteamSource implements Source
             return $this->http->get($url)->then(static function (array $body) use ($window, $appid, $names): array {
                 $lines = [];
                 foreach ((array) ($body['playerstats']['achievements'] ?? []) as $a) {
-                    if (($a['achieved'] ?? 0) && $window->contains((new \DateTimeImmutable())->setTimestamp((int) ($a['unlocktime'] ?? 0)))) {
+                    if (($a['achieved'] ?? 0) && $window->contains(new \DateTimeImmutable()->setTimestamp((int) ($a['unlocktime'] ?? 0)))) {
                         $game = $names[$appid][1] ?? "App {$appid}";
                         $lines[] = "Unlocked achievement \"" . ($a['name'] ?? $a['apiname'] ?? '?') . "\" in {$game}"
                             . (! empty($a['description']) ? " ({$a['description']})" : '');

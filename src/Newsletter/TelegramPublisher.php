@@ -181,11 +181,20 @@ final class TelegramPublisher
                     $current = '';
                     $glue = '';
                 }
-                // A single line longer than a message is cut, as plain text so no tag breaks.
-                while (mb_strlen($piece) > self::MAX_MESSAGE) {
+                // A single line longer than a message is cut, as plain text so no tag breaks,
+                // keeping the escaped output within MAX_MESSAGE.
+                if (mb_strlen($piece) > self::MAX_MESSAGE) {
                     $plain = html_entity_decode(strip_tags($piece), ENT_QUOTES | ENT_HTML5);
-                    $parts[] = self::escape(mb_substr($plain, 0, self::MAX_MESSAGE - 1)) . '…';
-                    $piece = self::escape(mb_substr($plain, self::MAX_MESSAGE - 1));
+                    $chunk = '';
+                    foreach (mb_str_split($plain) as $ch) {
+                        $esc = self::escape($ch);
+                        if ($chunk !== '' && mb_strlen($chunk . $esc) > self::MAX_MESSAGE - 1) {
+                            $parts[] = $chunk . '…';
+                            $chunk = '';
+                        }
+                        $chunk .= $esc;
+                    }
+                    $piece = $chunk;
                 }
                 $current .= $glue . $piece;
             }
@@ -266,9 +275,14 @@ final class TelegramPublisher
                 }
 
                 return is_array($body['result'] ?? null) ? $body['result'] : ['value' => $body['result'] ?? null];
-            }, static function (\Throwable $e) use ($method): never {
+            }, function (\Throwable $e) use ($method): never {
                 // Never let the token (part of the URL) reach a log or a DM.
-                throw new \RuntimeException("Telegram {$method}: " . preg_replace('#/bot[^/\s]+/#', '/bot***/', $e->getMessage()), (int) $e->getCode(), $e);
+                $msg = (string) preg_replace('#/bot[^/?&\s]+/#i', '/bot***/', $e->getMessage());
+                if (strlen($this->token) >= 8) {
+                    $msg = str_replace($this->token, '***', $msg);
+                }
+
+                throw new \RuntimeException("Telegram {$method}: {$msg}", (int) $e->getCode(), $e);
             });
     }
 
@@ -299,7 +313,7 @@ final class TelegramPublisher
             return "\u{0}" . (count($codes) - 1) . "\u{0}";
         }, $text);
         $html = self::escape($html);
-        $html = (string) preg_replace('/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/', '<a href="$2">$1</a>', $html);
+        $html = (string) preg_replace('/\[([^\]]+)\]\((https?:\/\/[^\s")]+)\)/', '<a href="$2">$1</a>', $html);
         $html = (string) preg_replace('/(?<![\w\/"=>])([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)#(\d+)\b/', '<a href="https://github.com/$1/issues/$2">$1#$2</a>', $html);
         $html = (string) preg_replace('/\*\*([^*]+)\*\*/', '<b>$1</b>', $html);
         $html = (string) preg_replace('/(^|[^*\w])\*([^*\s][^*]*)\*(?!\w)/', '$1<i>$2</i>', $html);

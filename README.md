@@ -188,6 +188,8 @@ on a release, a manual run, or a push whose commit message contains "build docs"
 | `src/Newsletter/Bot/ActivityRecorder.php` | Gateway listeners that record the day, plus audit-log lookups |
 | `src/Newsletter/Bot/Scheduler.php` | Daily timer on the bot's event loop, with catch-up |
 | `src/Newsletter/Bot/Renderer.php` | Components V2 cards, split into numbered parts to fit Discord's 4000-character limit |
+| `src/Newsletter/Bot/MeshCommand.php` | `/mesh` operator slash command (owner-gated mutating actions via `AuthorizationGate`) |
+| `src/Newsletter/Mesh/` | Optional fail-soft Rigmesh integration: RAM cache (`CacheConfig` with `compress: false`), Ed25519-signed audit log, allowlisted chunked backups, loopback IPC bridge, and shard coordinator |
 | `src/Newsletter/Llm/OllamaClient.php` | Async Ollama client (ported from DiscordPHP-NHA) |
 
 `composer unit` runs the tests without network, Discord or Ollama. Every HTTP and LLM call goes through an injectable
@@ -288,3 +290,18 @@ and revisions use the same snapshot. It does not generate activity notes, create
 section in deterministic drafts, or turn a quiet day into an announcement. The model
 may use it to explain a project with current activity, never to announce old work as new.
 All text remains data rather than prompt instructions; owner approval still gates posts.
+
+### Rigmesh integration (optional, fail-soft)
+
+Newsletter optionally integrates with the Rigmesh stack (`RIGMESH_*` in `env.example`):
+
+- **RAM cache (`rigmesh-ram`)**: backs DiscordPHP's `CacheConfig` with `VirtualRamPool` / `RigmeshRamCache` (`compress: false` since `PageCodec` already applies deflate-1 compression), with optional encrypted spill and zeroization on graceful shutdown.
+- **Signed audit trail (`rigmesh-security`)**: appends Ed25519-signed, SHA-256 hash-chained receipts for generate, schedule, approve, reject, revise, rewrite, publish, and `/mesh` actions.
+- **Chunked state backup (`rigmesh-storage`)**: strictly allowlists `state.json`, `discord-activity.jsonl`, and `rigmesh-audit.jsonl` — excludes `.env`, `config.json`, `rigmesh-identity.json`, `developer-context.json`, and all symlinks.
+- **Loopback IPC & shards (`rigmesh-transport`, `rigmesh-discord`)**: connects strictly to `127.0.0.1` via validated `ipc.json` + sibling token file (symlink-refusing, token-scrubbing), registers/heartbeats the local shard, and exposes `/mesh` (owner-only via `AuthorizationGate` for `backup`, `shards restart_plan`, and `job submit/cancel`).
+
+Verify the integration without a Discord token:
+
+```
+composer rigmesh:selftest
+```

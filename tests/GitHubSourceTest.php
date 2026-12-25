@@ -73,7 +73,7 @@ final class GitHubSourceTest extends TestCase
     public function testCollectStopsPagingOnceEventsAreOlderThanTheWindow(): void
     {
         $http = self::fakeHttp(['/events' => $this->events(), '/search/commits' => ['items' => []]], $log);
-        $report = self::settle((new GitHubSource($http, 'valzargaming', 'tkn'))->collect($this->window()));
+        $report = self::settle(new GitHubSource($http, 'valzargaming', 'tkn')->collect($this->window()));
 
         $this->assertCount(1, array_filter($log, static fn($u) => str_contains($u, '/events')));
         $this->assertStringContainsString('author%3Avalzargaming', implode(' ', $log));
@@ -123,7 +123,7 @@ final class GitHubSourceTest extends TestCase
             '/search/commits' => ['items' => []],
         ], $log);
 
-        $report = self::settle((new GitHubSource($http, 'valzargaming'))->collect($this->window()));
+        $report = self::settle(new GitHubSource($http, 'valzargaming')->collect($this->window()));
 
         $this->assertSame([
             '[discord-php/DiscordPHP.org] pushed to main',
@@ -190,7 +190,7 @@ final class GitHubSourceTest extends TestCase
             '/commits/f2' => ['files' => [['filename' => 'src/Newsletter/Writer.php']]],
         ], $log);
 
-        $report = self::settle((new GitHubSource($http, 'valzargaming', selfRepo: $self))->collect($this->window()));
+        $report = self::settle(new GitHubSource($http, 'valzargaming', selfRepo: $self)->collect($this->window()));
 
         $this->assertSame([
             "[{$self}, this newsletter's own bot] pushed 1 commit to main: Post approved editions to Telegram channels",
@@ -219,7 +219,7 @@ final class GitHubSourceTest extends TestCase
     public function testCollectReportsApiFailuresAsErrors(): void
     {
         $http = self::fakeHttp(['/events' => [401, '{"message":"Bad credentials"}'], '/search/commits' => ['items' => []]]);
-        $report = self::settle((new GitHubSource($http, 'valzargaming', 'bad'))->collect($this->window()));
+        $report = self::settle(new GitHubSource($http, 'valzargaming', 'bad')->collect($this->window()));
 
         $this->assertStringContainsString('Bad credentials', $report->errors[0]);
     }
@@ -257,7 +257,7 @@ final class GitHubSourceTest extends TestCase
             '/search/commits' => ['items' => []],
         ], $log);
 
-        $report = self::settle((new GitHubSource($http, 'valzargaming', selfRepo: 'Valgorithms/DiscordPHP-Newsletter'))->collect($this->window()));
+        $report = self::settle(new GitHubSource($http, 'valzargaming', selfRepo: 'Valgorithms/DiscordPHP-Newsletter')->collect($this->window()));
 
         $this->assertCount(2, $report->details);
         [$merged, $reviewed] = $report->details;
@@ -289,7 +289,7 @@ final class GitHubSourceTest extends TestCase
         }
         $http = self::fakeHttp(['/pulls/102' => [500, '{"message":"boom"}'], '/pulls/101' => ['number' => 101, 'title' => 'Change 101', 'body' => 'Fixes #9']], $log);
 
-        $details = self::settle((new GitHubSource($http, 'valzargaming'))->changeDetails($this->window(), $events));
+        $details = self::settle(new GitHubSource($http, 'valzargaming')->changeDetails($this->window(), $events));
 
         $this->assertLessThanOrEqual(40, count($log));
         $this->assertCount(1, $details, 'only the pull request whose lookup returned something gets a detail');
@@ -307,7 +307,7 @@ final class GitHubSourceTest extends TestCase
                 ]]],
         ];
 
-        $report = (new GitHubSource(self::fakeHttp([]), 'valzargaming'))->report($this->window(), $events, []);
+        $report = new GitHubSource(self::fakeHttp([]), 'valzargaming')->report($this->window(), $events, []);
 
         $this->assertSame(['[discord-php/DiscordPHP] commit aaa1111 "Fix voice reconnects": The bot now rejoins the channel after a gateway resume.'], $report->details);
     }

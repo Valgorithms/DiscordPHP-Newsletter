@@ -114,7 +114,7 @@ final class TelegramPublisherTest extends TestCase
         $http = self::fakeHttp([
             'POST /botSECRET/sendMessage' => [403, '{"ok":false,"error_code":403,"description":"Forbidden: bot is not a member of the channel chat"}'],
         ]);
-        $results = self::settle((new TelegramPublisher($http, ['@a', '@b'], 'SECRET'))->publish(['key' => 'k', 'draft' => $this->draft()->toArray()], $this->window()));
+        $results = self::settle(new TelegramPublisher($http, ['@a', '@b'], 'SECRET')->publish(['key' => 'k', 'draft' => $this->draft()->toArray()], $this->window()));
 
         $this->assertSame(['@a', '@b'], array_keys($results));
         $this->assertStringContainsString('bot is not a member of the channel chat', $results['@a']['error']);
@@ -139,9 +139,9 @@ final class TelegramPublisherTest extends TestCase
         $this->assertSame([
             'Telegram @readonly: the bot is an admin but may not post messages',
             'Telegram @gone: the bot is not in it (status: left)',
-        ], self::settle((new TelegramPublisher($http, ['@ok', '@readonly', '@gone'], 'T'))->check()));
+        ], self::settle(new TelegramPublisher($http, ['@ok', '@readonly', '@gone'], 'T')->check()));
 
         $bad = self::fakeHttp(['/getMe' => [401, '{"ok":false,"description":"Unauthorized"}']]);
-        $this->assertSame(['Telegram: the bot token was refused (Telegram getMe: HTTP 401 from https://api.telegram.org/bot***/getMe: Unauthorized)'], self::settle((new TelegramPublisher($bad, ['@ok'], 'T'))->check()));
+        $this->assertSame(['Telegram: the bot token was refused (Telegram getMe: HTTP 401 from https://api.telegram.org/bot***/getMe: Unauthorized)'], self::settle(new TelegramPublisher($bad, ['@ok'], 'T')->check()));
     }
 }

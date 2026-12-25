@@ -122,10 +122,12 @@ final class JsonClient
         });
     }
 
-    /** Strips API keys from a URL before it lands in a log or an error message. */
+    /** Strips API keys and bot tokens from a URL before it lands in a log or an error message. */
     public static function redact(string $url): string
     {
-        return (string) preg_replace('/([?&](?:key|access_token|token)=)[^&]*/i', '$1***', $url);
+        $url = (string) preg_replace('/([?&](?:key|access_token|token)=)[^&]*/i', '$1***', $url);
+
+        return (string) preg_replace('#/bot[^/?&\s]+/#i', '/bot***/', $url);
     }
 
     /**
@@ -134,7 +136,7 @@ final class JsonClient
     private static function browserTransport(float $timeout, ?LoopInterface $loop): callable
     {
         // Keep error responses so the API's error body is readable.
-        $browser = (new Browser(Dns::connector($loop), $loop))
+        $browser = new Browser(Dns::connector($loop), $loop)
             ->withTimeout($timeout)
             ->withRejectErrorResponse(false);
 

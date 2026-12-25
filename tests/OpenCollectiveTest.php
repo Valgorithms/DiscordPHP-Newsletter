@@ -70,8 +70,8 @@ final class OpenCollectiveTest extends TestCase
             ++$calls;
             return resolve($this->draft());
         };
-        $first = self::settle((new OpenCollectiveDrafts($state, $publisher, $generate))->create('2026-10-11'));
-        $second = self::settle((new OpenCollectiveDrafts(new StateStore($path), $publisher, $generate))->create('2026-10-11'));
+        $first = self::settle(new OpenCollectiveDrafts($state, $publisher, $generate)->create('2026-10-11'));
+        $second = self::settle(new OpenCollectiveDrafts(new StateStore($path), $publisher, $generate)->create('2026-10-11'));
         self::assertSame($first, $second);
         self::assertSame('draft', $first['status']);
         self::assertSame(1, $calls);
@@ -95,7 +95,7 @@ final class OpenCollectiveTest extends TestCase
             }
         }
         self::assertCount(1, $log);
-        self::assertSame('creation_started', (new StateStore($path))->edition('day')['collective_drafts']['discordphp']['status']);
+        self::assertSame('creation_started', new StateStore($path)->edition('day')['collective_drafts']['discordphp']['status']);
         unlink($path);
     }
 

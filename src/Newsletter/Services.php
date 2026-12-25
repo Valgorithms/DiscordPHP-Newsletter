@@ -205,6 +205,8 @@ final class Services
             foreach ($problems as $problem) {
                 $logger->warning("Website publishing will fail for {$problem}");
             }
+        }, static function (\Throwable $e) use ($logger, $sites): void {
+            $logger->warning("Website publishing check failed for {$sites}: {$e->getMessage()}");
         });
 
         return $publisher;
@@ -245,6 +247,8 @@ final class Services
             foreach ($problems as $problem) {
                 $logger->warning("Reddit publishing will fail for {$problem}");
             }
+        }, static function (\Throwable $e) use ($logger): void {
+            $logger->warning("Reddit publishing check failed: {$e->getMessage()}");
         });
 
         return $reddit;
@@ -275,6 +279,8 @@ final class Services
             foreach ($problems as $problem) {
                 $logger->warning("Telegram publishing will fail for {$problem}");
             }
+        }, static function (\Throwable $e) use ($logger): void {
+            $logger->warning("Telegram publishing check failed: {$e->getMessage()}");
         });
 
         return $telegram;

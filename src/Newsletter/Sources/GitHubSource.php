@@ -257,7 +257,7 @@ final class GitHubSource implements Source
 
                 case 'ReleaseEvent':
                     $release = (array) ($payload['release'] ?? []);
-                    $line = "[{$repo}] " . ($payload['action'] ?? 'published') . ' release ' . ($release['name'] ?: ($release['tag_name'] ?? ''));
+                    $line = "[{$repo}] " . ($payload['action'] ?? 'published') . ' release ' . (($release['name'] ?? '') ?: ($release['tag_name'] ?? ''));
                     break;
 
                 case 'ForkEvent':
@@ -631,9 +631,14 @@ final class GitHubSource implements Source
                             $metadata = array_intersect_key($body, array_flip(['number', 'title', 'pull_request']));
                             // A current PR response cannot retroactively establish an event's status.
                             if ($kind === 'pull_request' && ($events[$i]['payload']['action'] ?? '') === 'closed'
-                                && !array_key_exists('merged', $existing) && isset($body['merged_at'])
-                                && new \DateTimeImmutable($body['merged_at']) == new \DateTimeImmutable($events[$i]['created_at'])) {
-                                $metadata['merged'] = true;
+                                && ! array_key_exists('merged', $existing) && is_string($body['merged_at'] ?? null)
+                                && is_string($events[$i]['created_at'] ?? null)) {
+                                try {
+                                    if (new \DateTimeImmutable($body['merged_at']) == new \DateTimeImmutable($events[$i]['created_at'])) {
+                                        $metadata['merged'] = true;
+                                    }
+                                } catch (\Throwable) {
+                                }
                             }
                             $events[$i]['payload'][$kind] = $existing + $metadata;
                         }
@@ -667,7 +672,14 @@ final class GitHubSource implements Source
             $date = $c['commit']['author']['date'] ?? null;
             if (strcasecmp($login, $this->username) !== 0
                 || count((array) ($c['parents'] ?? [])) > 1
-                || ! is_string($date) || ! $window->contains(new \DateTimeImmutable($date))) {
+                || ! is_string($date)) {
+                continue;
+            }
+            try {
+                if (! $window->contains(new \DateTimeImmutable($date))) {
+                    continue;
+                }
+            } catch (\Throwable) {
                 continue;
             }
             $own[] = ['sha' => (string) ($c['sha'] ?? ''), 'message' => (string) ($c['commit']['message'] ?? ''), 'distinct' => true];
@@ -812,7 +824,13 @@ final class GitHubSource implements Source
         return $this->http->get($url, $this->headers())->then(function (array $events) use ($window, $page, $acc): PromiseInterface {
             $acc = array_merge($acc, array_values($events));
             $last = end($events);
-            $older = $last && isset($last['created_at']) && new \DateTimeImmutable($last['created_at']) < $window->start;
+            $older = false;
+            if (is_array($last) && is_string($last['created_at'] ?? null)) {
+                try {
+                    $older = new \DateTimeImmutable($last['created_at']) < $window->start;
+                } catch (\Throwable) {
+                }
+            }
 
             if ($older || count($events) < 100 || $page >= self::MAX_EVENT_PAGES) {
                 return resolve($acc);
@@ -850,8 +868,11 @@ final class GitHubSource implements Source
         if (! is_string($timestamp) || (! $public && ! $this->includePrivate)) {
             return false;
         }
-
-        return $window->contains(new \DateTimeImmutable($timestamp));
+        try {
+            return $window->contains(new \DateTimeImmutable($timestamp));
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     private static function ref(mixed $number, mixed $title): string

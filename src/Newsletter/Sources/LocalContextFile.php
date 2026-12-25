@@ -15,7 +15,8 @@ final class LocalContextFile
     public static function read(string $path): PromiseInterface
     {
         try {
-            if (! is_file($path) || ! is_readable($path) || filesize($path) > 2_000_000) {
+            clearstatcache(true, $path);
+            if (is_link($path) || ! is_file($path) || ! is_readable($path) || filesize($path) > 2_000_000) {
                 throw new \RuntimeException('Configured context file is missing, unreadable, or too large.');
             }
             $raw = file_get_contents($path, false, null, 0, 2_000_001);

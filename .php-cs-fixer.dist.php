@@ -7,6 +7,7 @@ use PhpCsFixer\Finder;
 
 return (new Config())
     ->setRiskyAllowed(false)
+    ->setUnsupportedPhpVersionAllowed(true)
     ->setRules([
         '@auto' => true,
         'phpdoc_align' => [
