@@ -79,7 +79,8 @@ final class DiscordActivityLog
             return;
         }
         $cutoff = new \DateTimeImmutable("-{$days} days");
-        $keep = array_filter($this->lines(), static function (array $e) use ($cutoff): bool {
+        $all = iterator_to_array($this->lines(), false);
+        $keep = array_values(array_filter($all, static function (array $e) use ($cutoff): bool {
             if (! is_string($e['at'] ?? null)) {
                 return false;
             }
@@ -88,7 +89,10 @@ final class DiscordActivityLog
             } catch (\Throwable) {
                 return false;
             }
-        });
+        }));
+        if (count($keep) === count($all)) {
+            return;
+        }
         $encoded = implode('', array_map(static function (array $e): string {
             $line = json_encode($e, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
 
@@ -100,27 +104,44 @@ final class DiscordActivityLog
 
             throw new \RuntimeException("Could not write temporary activity log: {$tmp}");
         }
-        if (! @rename($tmp, $this->path)) {
+        $replaced = false;
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            if (@rename($tmp, $this->path)) {
+                $replaced = true;
+                break;
+            }
+            usleep(15_000);
+        }
+        if (! $replaced) {
             @unlink($tmp);
 
             throw new \RuntimeException("Could not replace activity log: {$this->path}");
         }
     }
 
-    /** @return list<array<string, mixed>> */
-    private function lines(): array
+    /** @return \Generator<int, array<string, mixed>> */
+    private function lines(): \Generator
     {
         if (! is_file($this->path)) {
-            return [];
+            return;
         }
-        $entries = [];
-        foreach (file($this->path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
-            $entry = json_decode($line, true);
-            if (is_array($entry)) {
-                $entries[] = $entry;
+        $handle = @fopen($this->path, 'rb');
+        if ($handle === false) {
+            return;
+        }
+        try {
+            while (($line = fgets($handle)) !== false) {
+                $line = trim($line);
+                if ($line === '') {
+                    continue;
+                }
+                $entry = json_decode($line, true);
+                if (is_array($entry)) {
+                    yield $entry;
+                }
             }
+        } finally {
+            fclose($handle);
         }
-
-        return $entries;
     }
 }

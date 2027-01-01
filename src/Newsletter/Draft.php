@@ -71,7 +71,11 @@ final class Draft
     public static function fromMarkdown(string $text): self
     {
         $text = str_replace("\r\n", "\n", trim($text));
-        $text = trim((string) preg_replace('/^```\w*\n|\n```$/', '', $text));
+        if (preg_match('/```(?:markdown|md)?\s*\n(#.+?)\n```/is', $text, $fenced)) {
+            $text = trim($fenced[1]);
+        } else {
+            $text = trim((string) preg_replace('/^```\w*\n|\n```$/', '', $text));
+        }
         $lines = explode("\n", $text);
 
         // The headline: the first "# " line, or else the first non-empty line.
@@ -90,13 +94,26 @@ final class Draft
             $headline = trim((string) preg_replace('/^[#*\s]+|[*\s]+$/', '', (string) array_shift($lines)));
         }
 
-        // The sign-off: a last line starting with a dash, e.g. "— See you tomorrow".
+        // The sign-off: a last line starting with a dash ("— See you tomorrow"),
+        // or a standalone dash line followed by a single sign-off line ("—\nThe team").
         $signoff = '';
         while ($lines && in_array(trim((string) end($lines)), ['', '---', '***'], true)) {
             array_pop($lines);
         }
         if ($lines && preg_match('/^\s*(?:—|–|--)\s*(.+)$/u', (string) end($lines), $m)) {
             $signoff = $m[1];
+            array_pop($lines);
+        } elseif (
+            count($lines) >= 2
+            && preg_match('/^\s*(?:—|–|--)\s*$/u', $lines[count($lines) - 2])
+            && ($tail = trim((string) end($lines))) !== ''
+            && ! preg_match('/^(?:#|[-*+]\s|\d+\.\s)/', $tail)
+        ) {
+            $signoff = $tail;
+            array_pop($lines);
+            array_pop($lines);
+        }
+        while ($lines && in_array(trim((string) end($lines)), ['', '---', '***', '—', '–', '--'], true)) {
             array_pop($lines);
         }
 
@@ -108,7 +125,7 @@ final class Draft
                 if ($current !== null) {
                     $sections[] = $current;
                 }
-                $current = ['title' => trim($m[1], " *"), 'body' => ''];
+                $current = ['title' => trim($m[1], ' *'), 'body' => ''];
             } elseif (trim($line) === '---') {
                 continue;
             } elseif ($current !== null) {
@@ -196,8 +213,8 @@ final class Draft
         return ['headline' => $this->headline, 'intro' => $this->intro, 'sections' => $this->sections, 'signoff' => $this->signoff];
     }
 
-    /** A pull request or issue number: `owner/repo#123`, `PR #123`, `pull request 123`, or a bare `#123`. */
-    private const REFERENCE = '(?:\b[\w.-]+\/[\w.-]+#\d+\b|\b(?:PRs?|pull requests?|issues?)\s*#?\d+\b|(?<![\w&\/])#\d{2,}\b)';
+    /** A pull request, issue or commit reference: `owner/repo#123`, `PR #123`, `#123`, or `commit 9411699`. */
+    private const REFERENCE = '(?:\b[\w.-]+\/[\w.-]+#\d+\b|\b(?:PRs?|pull requests?|issues?)\s*#?\d+\b|\bcommits?\s+`?(?=[0-9a-f]*\d)[0-9a-f]{7,40}`?\b|(?<![\w&\/])#\d{2,}\b)';
 
     /**
      * Words that, with references, make up a sentence that only says which pull
@@ -209,6 +226,26 @@ final class Draft
         'landed', 'made', 'merged', 'of', 'part', 'pr', 'prs', 'pull', 'request', 'requests', 'see', 'shipped', 'that',
         'the', 'their', 'these', 'this', 'those', 'through', 'two', 'update', 'updates', 'via', 'was', 'were', 'with', 'work',
     ];
+
+    /** Section headings that only recap other sections instead of reporting a project or change. */
+    private const SUMMARY_HEADING = '/^(?:summary(?:\s+of\s+[\w\s-]+)?|key\s+themes|conclusion|in\s+summary|closing\s+thoughts|final\s+thoughts|overall\s+(?:impact|summary)|wrap[- ]?up|key\s+takeaways|takeaways)$/i';
+
+    /**
+     * Self-reinforcing, self-justifying, or pure missing-detail speculation sentences
+     * that small models append after stating a change.
+     */
+    private const BOILERPLATE_SENTENCES = [
+        '/\bcollectively contribute(?:s)? to\b/i',
+        '/\b(?:reflects?|demonstrates?|underscores?|testament to) (?:a |an |our |their |the )?(?:ongoing |continued )?(?:commitment|dedication) to\b/i',
+        '/\b(?:robust and engaging|cohesive and engaging) (?:ecosystem|experience|environment|platform)\b/i',
+        '/\bwhile (?:no |the )?(?:specific |exact )?(?:details|changes) (?:were|are) (?:not )?(?:provided|detailed|given|available|specified)\b/i',
+        '/\b(?:branch creation|merged pull requests?) (?:indicates?|suggests?) that (?:this |the )?(?:integration|system|project|feature|work) is (?:in progress|being actively developed)\b/i',
+        '/^(?:these|this|together,? these|overall,? these) (?:changes|updates|improvements|additions|enhancements|fixes) (?:significantly )?(?:ensure|make|provide|offer|deliver|create|bring|contribute|help|improve|enhance)\b[^.!?]*\b(?:overall (?:user|player|gameplay|developer) experience|more (?:immersive|engaging|enjoyable|satisfying) (?:and (?:stable|dynamic|interactive|realistic) )?(?:experience|ecosystem|gameplay|environment)?|both players and developers|players and developers alike)\b[^.!?]*[.!?]?$/i',
+        '/^(?:developers|players|users|server (?:hosts|admins))(?: and (?:developers|players|users|contributors|testers))? (?:working on|who (?:rely on|use|operate|engage with|manage))\b[^.!?]*\b(?:will (?:also )?(?:benefit from|appreciate)|may (?:also )?(?:find (?:this|these) [^.!?]*useful|benefit from))\b[^.!?]*[.!?]?$/i',
+    ];
+
+    /** Promotional, fake-team, or unsupported live-status sign-offs invented by small models. */
+    private const BOILERPLATE_SIGNOFF = '/(?:\bthe\s+\w+\s+team\b|\bthank you for being part of this journey\b|\bstay tuned\b|\bcommitted to making\b|\bevolving to better serve\b|\bthis edition is now live\b|\ba new feature is in progress\b)/i';
 
     /**
      * The same draft without pull request, issue or commit references, which a
@@ -229,6 +266,40 @@ final class Draft
         }
 
         return new self(trim(self::removeReferences($this->headline)) ?: $this->headline, $intro, $sections, self::stripReferences($this->signoff));
+    }
+
+    /**
+     * Strips self-reinforcing editorializing sentences, missing-detail speculation,
+     * trailing "Summary of Key Themes" recap sections, and promotional sign-offs
+     * without ever emptying a draft or a concrete section.
+     */
+    public function withoutBoilerplate(): self
+    {
+        $filteredSections = $this->sections;
+        if (count($filteredSections) > 1 || $this->intro !== '') {
+            $nonSummary = array_values(array_filter(
+                $filteredSections,
+                static fn(array $s): bool => ! preg_match(self::SUMMARY_HEADING, trim($s['title'])),
+            ));
+            if ($nonSummary !== [] || $this->intro !== '') {
+                $filteredSections = $nonSummary;
+            }
+        }
+
+        $sections = [];
+        foreach ($filteredSections as $section) {
+            $cleaned = self::stripBoilerplateSentences($section['body']);
+            $sections[] = ['title' => $section['title'], 'body' => $cleaned !== '' ? $cleaned : $section['body']];
+        }
+
+        $intro = self::stripBoilerplateSentences($this->intro);
+        if ($intro === '' && $this->intro !== '' && $sections === []) {
+            $intro = $this->intro;
+        }
+
+        $signoff = preg_match(self::BOILERPLATE_SIGNOFF, $this->signoff) ? '' : self::stripBoilerplateSentences($this->signoff);
+
+        return new self($this->headline, $intro, $sections, $signoff);
     }
 
     /** Words too common to show that two sentences say the same thing. */
@@ -492,6 +563,53 @@ final class Draft
         return (int) preg_match_all('/' . self::REFERENCE . '/i', $text);
     }
 
+    private static function stripBoilerplateSentences(string $text): string
+    {
+        if (trim($text) === '') {
+            return '';
+        }
+
+        $lines = [];
+        foreach (explode("\n", $text) as $line) {
+            if (trim($line) === '') {
+                $lines[] = '';
+                continue;
+            }
+            if (preg_match('/^\s*(?:[-*]|\d+\.)\s+/', $line)) {
+                if (! self::isBoilerplateSentence(trim((string) preg_replace('/^\s*(?:[-*]|\d+\.)\s+/', '', $line)))) {
+                    $lines[] = $line;
+                }
+                continue;
+            }
+            $sentences = preg_split('/(?<=[.!?])\s+/', $line) ?: [$line];
+            $kept = [];
+            foreach ($sentences as $sentence) {
+                if (! self::isBoilerplateSentence(trim($sentence))) {
+                    $kept[] = $sentence;
+                }
+            }
+            if ($kept !== []) {
+                $lines[] = rtrim(implode(' ', $kept));
+            }
+        }
+
+        return trim((string) preg_replace("/\n{3,}/", "\n\n", implode("\n", $lines)));
+    }
+
+    private static function isBoilerplateSentence(string $sentence): bool
+    {
+        if ($sentence === '') {
+            return false;
+        }
+        foreach (self::BOILERPLATE_SENTENCES as $pattern) {
+            if (preg_match($pattern, $sentence)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static function stripReferences(string $text): string
     {
         if (! preg_match('/' . self::REFERENCE . '/i', $text)) {
@@ -533,9 +651,9 @@ final class Draft
         $text = (string) preg_replace([
             '/\s*\(\s*(?:(?:see|in|via)\s+)?' . self::REFERENCE . '(?:\s*(?:,|and|&)\s*' . self::REFERENCE . ')*\s*\)/i', // "(Civ13/Civ13#1)" / "(see #1, #2)"
             // ", merged in Civ13/Civ13#1" at the end; "Merged via Civ13/Civ13#1:" at the start
-            '/,?\s*\b(?:merged|landed|shipped|implemented|added|fixed|done)\s+(?:in|via|through|with|as)\s+(?:the\s+)?(?:pull\s+requests?\s+|PRs?\s+)?' . self::REFERENCE . '(?:\s*(?:,|and|&)\s*' . self::REFERENCE . ')*\s*(?=[.!?]?$)/i',
-            '/^(?:merged|landed|shipped|implemented|added|fixed|done)\s+(?:in|via|through|with|as)\s+(?:the\s+)?(?:pull\s+requests?\s+|PRs?\s+)?' . self::REFERENCE . '(?:\s*(?:,|and|&)\s*' . self::REFERENCE . ')*\s*[:,-]\s*/i',
-            '/,?\s*\b(?:in|via|through|with|from|see)\s+(?:the\s+)?(?:pull\s+requests?\s+|PRs?\s+)?' . self::REFERENCE . '(?:\s*(?:,|and|&)\s*' . self::REFERENCE . ')*/i',
+            '/,?\s*\b(?:merged|landed|shipped|implemented|added|fixed|done)\s+(?:in|via|through|with|as)\s+(?:the\s+)?(?:pull\s+requests?\s+|PRs?\s+|commits?\s+)?' . self::REFERENCE . '(?:\s*(?:,|and|&)\s*' . self::REFERENCE . ')*\s*(?=[.!?]?$)/i',
+            '/^(?:merged|landed|shipped|implemented|added|fixed|done)\s+(?:in|via|through|with|as)\s+(?:the\s+)?(?:pull\s+requests?\s+|PRs?\s+|commits?\s+)?' . self::REFERENCE . '(?:\s*(?:,|and|&)\s*' . self::REFERENCE . ')*\s*[:,-]\s*/i',
+            '/,?\s*\b(?:in|via|through|with|from|see)\s+(?:the\s+)?(?:pull\s+requests?\s+|PRs?\s+|commits?\s+)?' . self::REFERENCE . '(?:\s*(?:,|and|&)\s*' . self::REFERENCE . ')*/i',
             '/\s*' . self::REFERENCE . '/i',
         ], '', $text);
         $text = (string) preg_replace(['/\s+([,.;:!?])/', '/\(\s*\)/', '/ {2,}/'], ['$1', '', ' '], $text);
@@ -570,6 +688,7 @@ final class Draft
         if (! is_string($text)) {
             return '';
         }
+        $text = (string) preg_replace($multiline ? '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/' : '/[\x00-\x1F\x7F]+/', '', $text);
         // Never let the model ping a whole server.
         $text = str_ireplace(['@everyone', '@here'], ["@\u{200B}everyone", "@\u{200B}here"], $text);
         $text = $multiline ? (string) preg_replace("/\n{3,}/", "\n\n", $text) : (string) preg_replace('/\s+/', ' ', $text);

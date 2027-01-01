@@ -111,10 +111,16 @@ final class MeshStateBackup
                     continue;
                 }
                 clearstatcache(true, $path);
-                if (is_link($path) || ! is_file($path) || ! is_readable($path)) {
+                if (is_link($path) || ! is_file($path)) {
                     $skipped[] = $base;
                     continue;
                 }
+                $probe = @fopen($path, 'rb');
+                if ($probe === false) {
+                    $skipped[] = $base;
+                    continue;
+                }
+                fclose($probe);
 
                 $dest = $this->join($stageDir, $base);
                 if (! @copy($path, $dest)) {

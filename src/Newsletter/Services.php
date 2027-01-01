@@ -162,7 +162,9 @@ final class Services
         }
 
         if (($key = Env::string('STEAM_API_KEY')) && ($id = Env::string('STEAM_ID'))) {
-            $sources[] = new SteamSource($http, $key, $id, new SteamSnapshots($state));
+            $snapshots = new SteamSnapshots($state);
+            $snapshots->compact();
+            $sources[] = new SteamSource($http, $key, $id, $snapshots);
         } else {
             $logger->notice('STEAM_API_KEY / STEAM_ID are not set; Steam activity is skipped.');
         }

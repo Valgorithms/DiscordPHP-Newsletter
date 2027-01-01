@@ -319,4 +319,71 @@ final class GitHubSourceTest extends TestCase
             GitHubSource::linkedIssues("Fixes #12, resolves other/repo#3.\nCloses https://github.com/me/repo/issues/40\nSee #99", 'me/repo'),
         );
     }
+
+    public function testFiltersNoiseDeduplicatesShasCachesPullLookupsAndStripsControlBytes(): void
+    {
+        $events = [
+            // PR title enrichment must win priority even when 45 push events come first.
+            ...array_map(static fn(int $i): array => [
+                'type' => 'PushEvent',
+                'public' => true,
+                'created_at' => '2026-09-27T19:00:00Z',
+                'repo' => ['name' => 'Civ13/Civ13'],
+                'payload' => ['ref' => "refs/heads/branch-{$i}", 'before' => "b{$i}", 'head' => "h{$i}"],
+            ], range(1, 45)),
+            ['type' => 'PullRequestEvent', 'public' => true, 'created_at' => '2026-09-27T18:30:00Z', 'repo' => ['name' => 'Civ13/Civ13'],
+                'payload' => ['action' => 'closed', 'number' => 99, 'pull_request' => ['number' => 99, 'merged' => true]]],
+            // Metadata noise that should never reach highlights:
+            ['type' => 'PullRequestEvent', 'public' => true, 'created_at' => '2026-09-27T18:20:00Z', 'repo' => ['name' => 'Civ13/Civ13'],
+                'payload' => ['action' => 'assigned', 'number' => 99, 'pull_request' => ['number' => 99, 'title' => 'Naval fix']]],
+            ['type' => 'IssuesEvent', 'public' => true, 'created_at' => '2026-09-27T18:15:00Z', 'repo' => ['name' => 'Civ13/Civ13'],
+                'payload' => ['action' => 'labeled', 'issue' => ['number' => 10, 'title' => 'Bug']]],
+            ['type' => 'CreateEvent', 'public' => true, 'created_at' => '2026-09-27T18:10:00Z', 'repo' => ['name' => 'Civ13/Civ13'],
+                'payload' => ['ref_type' => 'branch', 'ref' => 'claude/temp-work']],
+            ['type' => 'DeleteEvent', 'public' => true, 'created_at' => '2026-09-27T18:11:00Z', 'repo' => ['name' => 'Civ13/Civ13'],
+                'payload' => ['ref_type' => 'branch', 'ref' => 'claude/temp-work']],
+            ['type' => 'CreateEvent', 'public' => true, 'created_at' => '2026-09-27T18:12:00Z', 'repo' => ['name' => 'Civ13/Civ13'],
+                'payload' => ['ref_type' => 'tag', 'ref' => 'v2.0.0']],
+            ['type' => 'IssueCommentEvent', 'public' => true, 'created_at' => '2026-09-27T18:05:00Z', 'repo' => ['name' => 'Civ13/Civ13'],
+                'payload' => ['issue' => ['number' => 99, 'pull_request' => []], 'comment' => ['body' => '<!-- offline-ci-report v1 --> Offline CI passed']]],
+            // Same commit pushed to feature branch and fast-forwarded to master: counted once, detailed once.
+            ['type' => 'PushEvent', 'public' => true, 'created_at' => '2026-09-27T17:30:00Z', 'repo' => ['name' => 'Civ13/Civ13'],
+                'payload' => ['ref' => 'refs/heads/master', 'commits' => [
+                    ['sha' => 'dup1234', 'message' => "Fix autoassembler\n\nDetailed body with \x07autoassembler.dm and \x00null byte.", 'distinct' => true],
+                ]]],
+            ['type' => 'PushEvent', 'public' => true, 'created_at' => '2026-09-27T17:00:00Z', 'repo' => ['name' => 'Civ13/Civ13'],
+                'payload' => ['ref' => 'refs/heads/feat/assembler', 'commits' => [
+                    ['sha' => 'dup1234', 'message' => "Fix autoassembler\n\nDetailed body with \x07autoassembler.dm and \x00null byte.", 'distinct' => true],
+                ]]],
+        ];
+
+        $http = self::fakeHttp([
+            '/pulls/99/commits' => [],
+            '/pulls/99/files' => [['filename' => 'code/naval.dm']],
+            '/pulls/99' => ['number' => 99, 'title' => "Fix \x07propulsion", 'body' => "Stops \x00unpowered drift.", 'user' => ['login' => 'valzargaming']],
+            '/compare/' => ['commits' => [
+                // Merge commit only: compared push yields 0 own non-merge commits and must not spam "pushed to branch".
+                ['sha' => 'm99', 'author' => ['login' => 'valzargaming'], 'parents' => [[], []], 'commit' => ['message' => 'Merge PR', 'author' => ['date' => '2026-09-27T18:59:00Z']]],
+            ]],
+            '/events' => $events,
+            '/search/commits' => ['items' => []],
+        ], $log);
+
+        $report = self::settle(new GitHubSource($http, 'valzargaming')->collect($this->window()));
+
+        $pullGets = array_filter($log, static fn(string $u): bool => str_ends_with($u, '/pulls/99'));
+        $this->assertCount(1, $pullGets, 'enrich() and changeDetails() share one cached GET for /pulls/99');
+
+        $this->assertSame([
+            '[Civ13/Civ13] pushed 1 commit to feat/assembler: Fix autoassembler',
+            '[Civ13/Civ13] created tag v2.0.0',
+            '[Civ13/Civ13] merged pull request #99 "Fix propulsion"',
+        ], $report->highlights);
+        $this->assertSame(1, $report->stats['commits']);
+        $this->assertCount(2, $report->details, 'one PR detail and one deduplicated commit detail');
+        $prompt = $report->toPromptText();
+        $this->assertStringNotContainsString("\x00", $prompt);
+        $this->assertStringNotContainsString("\x07", $prompt);
+        $this->assertStringContainsString('autoassembler.dm', $prompt);
+    }
 }

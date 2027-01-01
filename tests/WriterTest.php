@@ -323,7 +323,7 @@ final class WriterTest extends TestCase
         $this->assertStringContainsString('A previously introduced project is not a new announcement', $this->prompts[0]);
     }
 
-    public function testNotesSeeTheChangeDetailsAndTheNewsletterExplainsImpact(): void
+    public function testNotesSeeTheChangeDetailsAndTheNewsletterSticksToLaymanFacts(): void
     {
         $reports = [new SourceReport(
             'github',
@@ -336,11 +336,68 @@ final class WriterTest extends TestCase
         self::settle($writer->write($this->window(), $reports));
 
         $this->assertStringContainsString('Crops now wilt in winter', $this->prompts[0]);
-        $this->assertStringContainsString('who notices it', $this->prompts[0]);
+        $this->assertStringContainsString('plain layman terms', $this->prompts[0]);
+        $this->assertStringContainsString('do NOT add "who notices"', $this->prompts[0]);
+        $this->assertStringNotContainsString('DiscordPHP.org', $this->prompts[0], 'no fake project examples to hallucinate on quiet days');
         $this->assertStringContainsString('Crops now wilt in winter', $this->prompts[2], 'the fact-checker sees the same details');
         $system = $this->llmMessages[1][0]['content'];
         $this->assertStringContainsString('real newsletter', $system);
         $this->assertStringContainsString('Never just reword a title', $system);
+        $this->assertStringContainsString('zero self-reinforcing or self-justifying statements', $system);
+        $this->assertStringContainsString('These changes collectively contribute to a more robust and engaging ecosystem', $system);
         $this->assertStringContainsString('at most 6 sections', $this->prompts[1]);
+    }
+
+    public function testStripsSelfJustifyingBoilerplateAndSummarySectionsWhileKeepingLastRaw(): void
+    {
+        $rawDraft = <<<'MD'
+            # Unpowered ships stay stationary in Civ13
+            Unpowered hulls in Civ13 now halt instead of drifting at a fallback speed.
+
+            ## Civ13 naval propulsion
+            Ships without fuelled bolted engines, deployed sails, or manned oars now return a stationary delay instead of moving at 2.8 deciseconds per tile. These changes collectively contribute to a more robust and engaging ecosystem for both players and developers.
+
+            ## Summary of Key Themes
+            The recent updates to Civ13 reflect a commitment to enhancing both player experience and developer workflow.
+
+            —
+            The Valithor team
+            MD;
+        $writer = new Writer($this->fakeLlm(['- naval propulsion gating', $rawDraft, $rawDraft]), 'Valithor');
+
+        $written = self::settle($writer->write($this->window(), $this->reports()));
+
+        $this->assertNotNull($writer->lastRaw);
+        $this->assertStringContainsString('collectively contribute', $writer->lastRaw->toMarkdown(), 'raw draft kept for honest grading');
+        $this->assertCount(1, $written['draft']->sections, 'Summary of Key Themes section is removed');
+        $this->assertStringNotContainsString('collectively contribute', $written['draft']->toMarkdown());
+        $this->assertStringContainsString('2.8 deciseconds per tile', $written['draft']->sections[0]['body']);
+        $this->assertSame('', $written['draft']->signoff);
+    }
+
+    public function testSteamPrecisionCaveatsDoNotTriggerFalseIncompleteCoverageWarnings(): void
+    {
+        $steamWithPrecisionNote = new SourceReport(
+            'steam',
+            'Steam activity',
+            ['Played Factorio for about 1h 20m (12h lifetime)'],
+            ['games_played' => 1],
+            ['Playtime is an approximate snapshot difference; its baseline is 2026-09-26T23:50:00+00:00, not the exact window start.'],
+        );
+        $writer = new Writer($this->fakeLlm(['Played Factorio for about 1h 20m.', self::DRAFT, self::DRAFT]), 'Valithor');
+        self::settle($writer->write($this->window(), [$steamWithPrecisionNote]));
+
+        $this->assertStringContainsString('never treat personal gaming as software releases', $this->prompts[0]);
+        $this->assertStringNotContainsString('reported incomplete data', $this->prompts[1]);
+
+        $emptySteamWithCaveat = new SourceReport(
+            'steam',
+            'Steam activity',
+            [],
+            [],
+            ['Playtime is an approximate snapshot difference; its baseline is 2026-09-26T23:50:00+00:00, not the exact window start.'],
+        );
+        $quiet = self::settle(new Writer($this->fakeLlm([]), 'Valithor')->write($this->window(), [$emptySteamWithCaveat]))['draft'];
+        $this->assertStringContainsString('quiet day', $quiet->intro);
     }
 }

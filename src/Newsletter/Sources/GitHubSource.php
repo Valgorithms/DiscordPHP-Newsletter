@@ -80,8 +80,22 @@ final class GitHubSource implements Source
     /** A push that created its branch has no "before" commit to compare with. */
     private const NULL_SHA = '0000000000000000000000000000000000000000';
 
+    /** Pull request event actions that represent real activity rather than metadata churn. */
+    private const PR_ACTIONS = ['opened', 'reopened', 'closed', 'merged'];
+
+    /** Issue event actions that represent real activity rather than label/assignee churn. */
+    private const ISSUE_ACTIONS = ['opened', 'reopened', 'closed'];
+
     /** What `$selfRepo` lines are labelled with, so the writer knows what they are. */
     public const SELF_LABEL = "this newsletter's own bot";
+
+    /**
+     * Per-collection GET promise cache so {@see enrich()} and {@see changeDetails()}
+     * never fetch the same pull request or issue URL twice in one window.
+     *
+     * @var array<string, PromiseInterface<array<mixed>>>
+     */
+    private array $getCache = [];
 
     /**
      * @param ?string                                   $selfRepo       `owner/repo` of the newsletter bot itself.
@@ -103,6 +117,7 @@ final class GitHubSource implements Source
 
     public function collect(Window $window): PromiseInterface
     {
+        $this->getCache = [];
         $errors = [];
         $events = $this->fetchEvents($window, 1, [])
             ->then(fn(array $events): PromiseInterface => $this->enrich($window, $events))
@@ -123,13 +138,20 @@ final class GitHubSource implements Source
                 [$events, $commits] = $results;
 
                 return $this->functionalCommits($window, $events, $commits)
-                    ->then(fn(array $functional): PromiseInterface => $this->changeDetails($window, $events)
-                        ->then(static fn(array $details): array => [$events, $commits, $functional, $details]));
+                    ->then(function (array $functional) use ($window, &$events, $commits): PromiseInterface {
+                        return $this->changeDetailsWithEvents($window, $events)
+                            ->then(static function (array $details) use (&$events, $commits, $functional): array {
+                                return [$events, $commits, $functional, $details];
+                            });
+                    });
             })
             ->then(function (array $results) use ($window, &$errors): SourceReport {
                 [$events, $commits, $functional, $details] = $results;
 
                 return $this->report($window, $events, $commits, $errors, $functional, $details);
+            })
+            ->finally(function (): void {
+                $this->getCache = [];
             });
     }
 
@@ -172,16 +194,23 @@ final class GitHubSource implements Source
                     if ($listed === [] && ($this->isSelf($repo) || $this->isPublishTarget($repo, $branch))) {
                         break; // no way to tell the bot's own commits from real work; the commit search still finds the latter
                     }
+                    if ($listed === [] && ($payload['compared'] ?? false) === true) {
+                        break; // compare found zero non-merge commits by the owner inside this window
+                    }
                     $pushed = [];
-                    $dropped = 0;
+                    $skipped = 0;
                     foreach ($listed as $commit) {
                         $sha = (string) ($commit['sha'] ?? '');
                         $message = (string) ($commit['message'] ?? '');
+                        if ($sha !== '' && isset($seenShas[$sha])) {
+                            $skipped++;
+                            continue; // already counted in an earlier push inside the same window
+                        }
                         if ($sha !== '') {
                             $seenShas[$sha] = true;
                         }
                         if (! $this->isWork($repo, $sha, $message, $functional)) {
-                            $dropped++;
+                            $skipped++;
                             continue;
                         }
                         if ($sha !== '') {
@@ -192,9 +221,9 @@ final class GitHubSource implements Source
                             $this->commitDetail($commitDetails, $repo, $sha, $message);
                         }
                     }
-                    $count = $dropped > 0 ? count($pushed) : (int) ($payload['distinct_size'] ?? $payload['size'] ?? count($pushed));
-                    if ($dropped > 0 && $count === 0) {
-                        break; // nothing in it was the owner's work
+                    $count = $skipped > 0 ? count($pushed) : (int) ($payload['distinct_size'] ?? $payload['size'] ?? count($pushed));
+                    if ($count === 0 && ($skipped > 0 || ($payload['budget_skipped'] ?? false) === true || ! in_array($branch, ['main', 'master', 'trunk'], true))) {
+                        break; // nothing new in it was the owner's work, or an uncompared feature-branch push
                     }
                     $stats['commits'] += $count;
                     $line = $count > 0
@@ -207,6 +236,11 @@ final class GitHubSource implements Source
                     $action = (string) ($payload['action'] ?? '');
                     if ($action === 'closed' && ($pr['merged'] ?? false)) {
                         $action = 'merged';
+                    }
+                    if (! in_array($action, self::PR_ACTIONS, true)) {
+                        break;
+                    }
+                    if ($action === 'merged') {
                         $stats['pull_requests_merged']++;
                     } elseif ($action === 'opened') {
                         $stats['pull_requests_opened']++;
@@ -217,6 +251,9 @@ final class GitHubSource implements Source
                 case 'IssuesEvent':
                     $issue = (array) ($payload['issue'] ?? []);
                     $action = (string) ($payload['action'] ?? '');
+                    if (! in_array($action, self::ISSUE_ACTIONS, true)) {
+                        break;
+                    }
                     if ($action === 'opened') {
                         $stats['issues_opened']++;
                     } elseif ($action === 'closed') {
@@ -226,11 +263,18 @@ final class GitHubSource implements Source
                     break;
 
                 case 'IssueCommentEvent':
+                    $rawComment = (string) ($payload['comment']['body'] ?? '');
+                    if (str_contains($rawComment, '<!-- offline-ci-report')) {
+                        break; // automated probe status comment posted under the owner's token
+                    }
                     $issue = (array) ($payload['issue'] ?? []);
                     $stats['comments']++;
                     $kind = isset($issue['pull_request']) ? 'pull request' : 'issue';
+                    $cleanedComment = isset($payload['comment']['body'])
+                        ? self::clip((string) preg_replace('/<!--.*?(-->|$)/s', '', $rawComment), 160)
+                        : '';
                     $line = "[{$repo}] commented on {$kind} " . self::ref($issue['number'] ?? null, $issue['title'] ?? null)
-                        . (isset($payload['comment']['body']) ? ': "' . self::clip((string) $payload['comment']['body'], 160) . '"' : '');
+                        . ($cleanedComment !== '' ? ": \"{$cleanedComment}\"" : '');
                     break;
 
                 case 'PullRequestReviewEvent':
@@ -245,19 +289,26 @@ final class GitHubSource implements Source
                     break; // counted; one line per inline comment would drown the rest
 
                 case 'CreateEvent':
-                    $type = (string) ($payload['ref_type'] ?? 'ref');
-                    $line = $type === 'repository'
+                    $refType = (string) ($payload['ref_type'] ?? 'ref');
+                    if ($refType === 'branch') {
+                        break; // routine branch creation noise; commits and PRs carry the actual work
+                    }
+                    $line = $refType === 'repository'
                         ? "[{$repo}] created the repository"
-                        : "[{$repo}] created {$type} " . ($payload['ref'] ?? '');
+                        : "[{$repo}] created {$refType} " . self::stripControlChars((string) ($payload['ref'] ?? ''));
                     break;
 
                 case 'DeleteEvent':
-                    $line = "[{$repo}] deleted " . ($payload['ref_type'] ?? 'ref') . ' ' . ($payload['ref'] ?? '');
+                    $refType = (string) ($payload['ref_type'] ?? 'ref');
+                    if ($refType === 'branch') {
+                        break; // routine branch cleanup noise
+                    }
+                    $line = "[{$repo}] deleted {$refType} " . self::stripControlChars((string) ($payload['ref'] ?? ''));
                     break;
 
                 case 'ReleaseEvent':
                     $release = (array) ($payload['release'] ?? []);
-                    $line = "[{$repo}] " . ($payload['action'] ?? 'published') . ' release ' . (($release['name'] ?? '') ?: ($release['tag_name'] ?? ''));
+                    $line = "[{$repo}] " . ($payload['action'] ?? 'published') . ' release ' . self::stripControlChars((string) (($release['name'] ?? '') ?: ($release['tag_name'] ?? '')));
                     break;
 
                 case 'ForkEvent':
@@ -299,6 +350,7 @@ final class GitHubSource implements Source
             }
             $repo = (string) ($item['repository']['full_name'] ?? 'unknown repo');
             $message = (string) ($item['commit']['message'] ?? '');
+            $seenShas[$sha] = true;
             if (! $this->isWork($repo, $sha, $message, $functional)) {
                 continue;
             }
@@ -352,9 +404,20 @@ final class GitHubSource implements Source
      */
     public function changeDetails(Window $window, array $events): PromiseInterface
     {
+        return $this->changeDetailsWithEvents($window, $events);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $events
+     *
+     * @return PromiseInterface<list<string>>
+     */
+    private function changeDetailsWithEvents(Window $window, array &$events): PromiseInterface
+    {
         $rank = ['merged' => 0, 'opened' => 1, 'reopened' => 1, 'closed' => 2, 'reviewed' => 3];
         $pulls = []; // "repo#number" => [repo, number, action]
-        foreach ($events as $event) {
+        $eventIndicesByPull = []; // "repo#number" => list<int>
+        foreach ($events as $idx => $event) {
             $type = (string) ($event['type'] ?? '');
             $repo = (string) ($event['repo']['name'] ?? '');
             if (! in_array($type, ['PullRequestEvent', 'PullRequestReviewEvent'], true) || $repo === '' || $this->isSelf($repo)
@@ -374,6 +437,7 @@ final class GitHubSource implements Source
                 continue;
             }
             $key = "{$repo}#{$number}";
+            $eventIndicesByPull[$key][] = $idx;
             if (! isset($pulls[$key]) || $rank[$action] < $rank[$pulls[$key][2]]) {
                 $pulls[$key] = [$repo, (int) $number, $action];
             }
@@ -382,7 +446,7 @@ final class GitHubSource implements Source
 
         $budget = self::MAX_DETAIL_REQUESTS;
         $lookups = [];
-        foreach (array_slice($pulls, 0, self::MAX_DETAILED_PULLS, true) as [$repo, $number, $action]) {
+        foreach (array_slice($pulls, 0, self::MAX_DETAILED_PULLS, true) as $key => [$repo, $number, $action]) {
             if ($budget < 3) {
                 break;
             }
@@ -392,8 +456,15 @@ final class GitHubSource implements Source
                 $this->optional($base),
                 $this->optional("{$base}/commits?per_page=50"),
                 $this->optional("{$base}/files?per_page=100"),
-            ])->then(function (array $bodies) use ($repo, $number, $action, &$budget): PromiseInterface {
+            ])->then(function (array $bodies) use ($key, $repo, $number, $action, &$budget, &$events, $eventIndicesByPull): PromiseInterface {
                 [$pull, $commits, $files] = $bodies;
+                if (is_string($pull['title'] ?? null) && $pull['title'] !== '') {
+                    foreach ($eventIndicesByPull[$key] ?? [] as $idx) {
+                        if (! isset($events[$idx]['payload']['pull_request']['title'])) {
+                            $events[$idx]['payload']['pull_request']['title'] = $pull['title'];
+                        }
+                    }
+                }
                 $issues = [];
                 foreach (array_slice(self::linkedIssues((string) ($pull['body'] ?? ''), $repo), 0, self::MAX_LINKED_ISSUES) as [$issueRepo, $issue]) {
                     if ($budget < 1) {
@@ -421,12 +492,12 @@ final class GitHubSource implements Source
      */
     public static function pullDetail(string $repo, int $number, string $action, array $pull, array $commits, array $files, array $issues = []): string
     {
-        $title = is_string($pull['title'] ?? null) ? $pull['title'] : '';
+        $title = is_string($pull['title'] ?? null) ? self::stripControlChars($pull['title']) : '';
         $facts = [$action === 'reviewed' ? 'the owner reviewed it' : "the owner {$action} it"];
         if (is_string($author = $pull['user']['login'] ?? null) && $author !== '') {
             $facts[] = "author @{$author}";
         }
-        $labels = array_values(array_filter(array_map(static fn($l): string => is_array($l) ? (string) ($l['name'] ?? '') : '', (array) ($pull['labels'] ?? []))));
+        $labels = array_values(array_filter(array_map(static fn($l): string => is_array($l) ? self::stripControlChars((string) ($l['name'] ?? '')) : '', (array) ($pull['labels'] ?? []))));
         if ($labels !== []) {
             $facts[] = 'labels: ' . implode(', ', array_slice($labels, 0, 6));
         }
@@ -466,8 +537,9 @@ final class GitHubSource implements Source
                 continue;
             }
             $ref = $issueRepo === $repo ? "#{$issue}" : "{$issueRepo}#{$issue}";
+            $issueTitle = self::stripControlChars($body['title']);
             $text = self::clip(self::cleanText((string) ($body['body'] ?? '')), 300);
-            $lines[] = "  Closes issue {$ref} \"{$body['title']}\"" . ($text !== '' ? ": {$text}" : '');
+            $lines[] = "  Closes issue {$ref} \"{$issueTitle}\"" . ($text !== '' ? ": {$text}" : '');
         }
 
         return count($lines) === 1 && $title === '' ? '' : implode("\n", $lines);
@@ -491,9 +563,10 @@ final class GitHubSource implements Source
         return self::clip($text, 700);
     }
 
-    /** Markdown text flattened to one line, without template noise. */
+    /** Markdown text flattened to one line, without template noise or ASCII control bytes. */
     private static function cleanText(string $text): string
     {
+        $text = self::stripControlChars(str_replace("\r\n", "\n", $text), true);
         $text = (string) preg_replace([
             '/<!--.*?(-->|$)/s',                 // HTML comments (PR templates' instructions)
             '/!\[[^\]]*\]\([^)]*\)/',             // images
@@ -504,7 +577,7 @@ final class GitHubSource implements Source
             '/\*\*|__/',                           // bold markers
             '/^\s*#{1,6}\s*(.+?)\s*#*\s*$/m',       // headings become labels
             '/^\s*[-*+]\s+/m',                   // list markers
-        ], ['', '', '', '', '', '$1', '', '$1:', ''], str_replace("\r\n", "\n", $text));
+        ], ['', '', '', '', '', '$1', '', '$1:', ''], $text);
         $lines = array_filter(array_map('trim', explode("\n", $text)), static fn(string $l): bool => $l !== '' && ! preg_match('/^[-=_*`]{3,}$/', $l));
         // A label with nothing under it ("## Testing:" followed by the next heading) says nothing.
         $lines = array_values($lines);
@@ -556,20 +629,29 @@ final class GitHubSource implements Source
     }
 
     /**
-     * A GET whose failure is not fatal: resolves with an empty body instead.
+     * A cached GET whose failure is not fatal: resolves with an empty body instead.
      *
      * @return PromiseInterface<array<mixed>>
      */
     private function optional(string $url): PromiseInterface
     {
-        return $this->http->get($url, $this->headers())->then(static fn($body): array => is_array($body) ? $body : [], static fn(): array => []);
+        return $this->cachedGet($url)->then(static fn($body): array => is_array($body) ? $body : [], static fn(): array => []);
+    }
+
+    /**
+     * @return PromiseInterface<array<mixed>>
+     */
+    private function cachedGet(string $url): PromiseInterface
+    {
+        return $this->getCache[$url] ??= $this->http->get($url, $this->headers());
     }
 
     /**
      * Fills in what the events feed leaves out of its (now trimmed) payloads:
      * pull request and issue titles, and the commits of each push (via the
      * compare API, which also covers branches the commit search cannot see).
-     * A lookup that fails just leaves that event as it was.
+     * Pull request and issue titles are prioritized ahead of branch push compares
+     * so bursts of branch pushes never starve pull request titles.
      *
      * @param list<array<string, mixed>> $events
      *
@@ -577,30 +659,53 @@ final class GitHubSource implements Source
      */
     public function enrich(Window $window, array $events): PromiseInterface
     {
-        $lookups = [];   // url => list of [event index, kind]
+        $titleLookups = []; // url => list of [event index, kind]
+        $pushLookups = [];  // url => list of [event index, kind]
         foreach ($events as $i => $event) {
             if (! $this->keep($window, $event['created_at'] ?? null, (bool) ($event['public'] ?? true))) {
                 continue;
             }
             $repo = (string) ($event['repo']['name'] ?? '');
+            if ($repo === '') {
+                continue;
+            }
             $payload = (array) ($event['payload'] ?? []);
-            $url = null;
-            $kind = null;
 
             switch ($event['type'] ?? '') {
                 case 'PullRequestEvent':
+                    $action = (string) ($payload['action'] ?? '');
+                    if (! in_array($action, self::PR_ACTIONS, true) || $this->isSelf($repo)) {
+                        break;
+                    }
+                    // no break
                 case 'PullRequestReviewEvent':
+                    if ($this->isSelf($repo)) {
+                        break;
+                    }
                     $number = $payload['pull_request']['number'] ?? $payload['number'] ?? null;
                     if ($number !== null && ! isset($payload['pull_request']['title'])) {
-                        [$url, $kind] = [self::API . "/repos/{$repo}/pulls/{$number}", 'pull_request'];
+                        $titleLookups[self::API . "/repos/{$repo}/pulls/{$number}"][] = [$i, 'pull_request'];
                     }
                     break;
 
                 case 'IssuesEvent':
-                case 'IssueCommentEvent':
+                    $action = (string) ($payload['action'] ?? '');
+                    if (! in_array($action, self::ISSUE_ACTIONS, true) || $this->isSelf($repo)) {
+                        break;
+                    }
                     $number = $payload['issue']['number'] ?? null;
                     if ($number !== null && ! isset($payload['issue']['title'])) {
-                        [$url, $kind] = [self::API . "/repos/{$repo}/issues/{$number}", 'issue'];
+                        $titleLookups[self::API . "/repos/{$repo}/issues/{$number}"][] = [$i, 'issue'];
+                    }
+                    break;
+
+                case 'IssueCommentEvent':
+                    if ($this->isSelf($repo) || str_contains((string) ($payload['comment']['body'] ?? ''), '<!-- offline-ci-report')) {
+                        break;
+                    }
+                    $number = $payload['issue']['number'] ?? null;
+                    if ($number !== null && ! isset($payload['issue']['title'])) {
+                        $titleLookups[self::API . "/repos/{$repo}/issues/{$number}"][] = [$i, 'issue'];
                     }
                     break;
 
@@ -608,24 +713,30 @@ final class GitHubSource implements Source
                     $before = (string) ($payload['before'] ?? '');
                     $head = (string) ($payload['head'] ?? '');
                     if (empty($payload['commits']) && $head !== '' && $before !== '' && $before !== self::NULL_SHA) {
-                        [$url, $kind] = [self::API . "/repos/{$repo}/compare/{$before}...{$head}", 'push'];
+                        $pushLookups[self::API . "/repos/{$repo}/compare/{$before}...{$head}"][] = [$i, 'push'];
                     }
                     break;
             }
-            if ($url !== null) {
-                $lookups[$url][] = [$i, $kind];
-            }
         }
 
+        $lookups = $titleLookups + $pushLookups;
+        foreach (array_slice($lookups, self::MAX_ENRICH_REQUESTS, null, true) as $targets) {
+            foreach ($targets as [$i, $kind]) {
+                if ($kind === 'push') {
+                    $events[$i]['payload']['budget_skipped'] = true;
+                }
+            }
+        }
         $requests = [];
         foreach (array_slice($lookups, 0, self::MAX_ENRICH_REQUESTS, true) as $url => $targets) {
-            $requests[] = $this->http->get($url, $this->headers())->then(
+            $requests[] = $this->cachedGet($url)->then(
                 function (array $body) use (&$events, $targets, $window): void {
                     foreach ($targets as [$i, $kind]) {
                         if ($kind === 'push') {
                             $commits = $this->ownCommits($window, (array) ($body['commits'] ?? []));
                             $events[$i]['payload']['commits'] = $commits;
                             $events[$i]['payload']['size'] = count($commits);
+                            $events[$i]['payload']['compared'] = true;
                         } else {
                             $existing = (array) ($events[$i]['payload'][$kind] ?? []);
                             $metadata = array_intersect_key($body, array_flip(['number', 'title', 'pull_request']));
@@ -728,7 +839,7 @@ final class GitHubSource implements Source
         $functional = [];
         $lookups = [];
         foreach (array_slice(array_keys($candidates), 0, self::MAX_SELF_LOOKUPS) as $sha) {
-            $lookups[] = $this->http->get(self::API . "/repos/{$this->selfRepo}/commits/" . rawurlencode((string) $sha), $this->headers())->then(
+            $lookups[] = $this->cachedGet(self::API . "/repos/{$this->selfRepo}/commits/" . rawurlencode((string) $sha))->then(
                 static function (array $body) use (&$functional, $sha): void {
                     foreach ((array) ($body['files'] ?? []) as $file) {
                         if (self::isSourceFile((string) ($file['filename'] ?? ''))) {
@@ -878,8 +989,9 @@ final class GitHubSource implements Source
     private static function ref(mixed $number, mixed $title): string
     {
         $ref = $number !== null ? "#{$number}" : '';
+        $cleanTitle = is_string($title) ? self::stripControlChars($title) : '';
 
-        return trim($ref . (is_string($title) && $title !== '' ? " \"{$title}\"" : ''));
+        return trim($ref . ($cleanTitle !== '' ? " \"{$cleanTitle}\"" : ''));
     }
 
     private static function firstLine(string $text): string
@@ -889,8 +1001,13 @@ final class GitHubSource implements Source
 
     private static function clip(string $text, int $max): string
     {
-        $text = trim((string) preg_replace('/\s+/', ' ', $text));
+        $text = trim((string) preg_replace('/\s+/', ' ', self::stripControlChars($text)));
 
         return mb_strlen($text) > $max ? mb_substr($text, 0, $max - 1) . '…' : $text;
+    }
+
+    private static function stripControlChars(string $text, bool $keepNewlines = false): string
+    {
+        return (string) preg_replace($keepNewlines ? '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/' : '/[\x00-\x1F\x7F]+/', '', $text);
     }
 }

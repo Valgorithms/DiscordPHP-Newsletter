@@ -200,9 +200,9 @@ final class OllamaClient
         if (! preg_match('/^\s*<think>/i', $content)) {
             return $content;
         }
-        $end = stripos($content, '</think>');
+        $stripped = (string) preg_replace('/^\s*(?:<think>.*?<\/think>\s*)+/is', '', $content);
 
-        return $end === false ? '' : ltrim(substr($content, $end + strlen('</think>')));
+        return preg_match('/^\s*<think>/i', $stripped) ? '' : ltrim($stripped);
     }
 
     private function ollamaRequest(array $messages, string|array|null $format, float $temperature): array

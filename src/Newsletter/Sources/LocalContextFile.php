@@ -16,10 +16,14 @@ final class LocalContextFile
     {
         try {
             clearstatcache(true, $path);
-            if (is_link($path) || ! is_file($path) || ! is_readable($path) || filesize($path) > 2_000_000) {
+            if (is_link($path) || ! is_file($path)) {
                 throw new \RuntimeException('Configured context file is missing, unreadable, or too large.');
             }
-            $raw = file_get_contents($path, false, null, 0, 2_000_001);
+            $size = @filesize($path);
+            if ($size === false || $size > 2_000_000) {
+                throw new \RuntimeException('Configured context file is missing, unreadable, or too large.');
+            }
+            $raw = @file_get_contents($path, false, null, 0, 2_000_001);
             if ($raw === false || strlen($raw) > 2_000_000) {
                 throw new \RuntimeException('Configured context file could not be read within its size limit.');
             }

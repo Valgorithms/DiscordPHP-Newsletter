@@ -103,4 +103,69 @@ final class SteamSourceTest extends TestCase
 
         $this->assertStringContainsString('Public', $report->errors[0]);
     }
+
+    public function testCompactsLegacySnapshotsLosslesslyWithMassiveSizeReduction(): void
+    {
+        $path = self::tempFile('state-compact');
+        $legacyGames = [];
+        for ($i = 1; $i <= 300; $i++) {
+            $legacyGames[(string) (10000 + $i)] = [$i % 5 === 0 ? 120 : 0, "Sample Game Title Number {$i}"];
+        }
+        $legacySnapshots = [];
+        $baseTime = new \DateTimeImmutable('2026-09-25T00:00:00Z');
+        for ($h = 0; $h < 24; $h++) {
+            $games = $legacyGames;
+            if ($h >= 12) {
+                $games['10005'][0] = 180; // +60m played at hour 12
+                $games['99999'] = [45, 'Mid-Window Purchase'];
+            }
+            $legacySnapshots[] = ['at' => $baseTime->modify("+{$h} hours")->format(DATE_ATOM), 'games' => $games];
+        }
+        file_put_contents($path, json_encode(['steam' => ['snapshots' => $legacySnapshots]], JSON_PRETTY_PRINT));
+        $legacySize = (int) filesize($path);
+
+        $state = new StateStore($path);
+        $snapshots = new SteamSnapshots($state);
+        $this->assertTrue($snapshots->compact());
+        $this->assertFalse($snapshots->compact(), 'already compact on second call');
+        clearstatcache(true, $path);
+        $compactSize = (int) filesize($path);
+
+        $this->assertLessThan($legacySize * 0.1, $compactSize, "Expected >90% reduction ({$legacySize} -> {$compactSize})");
+
+        $reloaded = new SteamSnapshots(new StateStore($path));
+        $before = $reloaded->atOrBefore(new \DateTimeImmutable('2026-09-25T06:00:00Z'));
+        $after = $reloaded->atOrBefore(new \DateTimeImmutable('2026-09-25T20:00:00Z'));
+        $this->assertNotNull($before);
+        $this->assertNotNull($after);
+        $this->assertCount(300, $before['games']);
+        $this->assertSame([0, 'Sample Game Title Number 1'], $before['games']['10001']);
+        $this->assertArrayNotHasKey('99999', $before['games'], 'mid-window game absent at baseline stays absent');
+        $this->assertSame([180, 'Sample Game Title Number 5'], $after['games']['10005']);
+        $this->assertSame([
+            '10005' => ['minutes' => 60, 'name' => 'Sample Game Title Number 5', 'lifetime' => 180],
+        ], SteamSource::deltas($before['games'], $after['games']));
+
+        @unlink($path);
+    }
+
+    public function testZeroPlaytimeWithValidBaselineProducesNoFalseErrors(): void
+    {
+        $path = self::tempFile('state-zero');
+        $snapshots = new SteamSnapshots(new StateStore($path));
+        $snapshots->record(new \DateTimeImmutable('2026-09-26T23:10:00Z'), ['427520' => [600, 'Factorio']]);
+
+        $http = self::fakeHttp([
+            'GetOwnedGames' => ['response' => ['games' => [
+                ['appid' => 427520, 'name' => 'Factorio', 'playtime_forever' => 600],
+                ['appid' => 730, 'name' => 'Free Claimed Game', 'playtime_forever' => 0],
+            ]]],
+        ]);
+        $source = new SteamSource($http, 'key', '7656', $snapshots, static fn() => new \DateTimeImmutable('2026-09-27T23:30:00Z'));
+        $report = self::settle($source->collect(new Window(new \DateTimeImmutable('2026-09-27T00:00:00Z'), new \DateTimeImmutable('2026-09-27T23:30:00Z'))));
+
+        $this->assertTrue($report->isEmpty());
+        $this->assertSame([], $report->errors);
+        @unlink($path);
+    }
 }
