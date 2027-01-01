@@ -61,9 +61,9 @@ final class BridgeSource implements Source
                 }
                 $seen[$key] = true;
                 $action = ($message['revised'] ?? false) ? 'revised an earlier message' : 'said';
-                $text = mb_substr(trim((string) preg_replace('/\s+/u', ' ', $message['text'])), 0, 600);
-                $platform = mb_substr($message['platform'], 0, 40);
-                $room = mb_substr($message['room'], 0, 100);
+                $text = mb_substr(trim((string) preg_replace('/[\x00-\x1F\x7F\s]+/u', ' ', $message['text'])), 0, 600);
+                $platform = mb_substr(trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $message['platform'])), 0, 40);
+                $room = mb_substr(trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $message['room'])), 0, 100);
                 $lines[] = '[' . $at->format(DATE_ATOM) . "] [{$platform} / {$room}] owner {$action}: " . json_encode($text, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
                     . ' (self-reported conversation; not independent proof of completion, release or deployment)';
             }

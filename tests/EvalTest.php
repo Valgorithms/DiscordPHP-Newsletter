@@ -210,4 +210,31 @@ final class EvalTest extends TestCase
         $this->assertSame(['2026-12-12', '2026-11-30'], array_column($cases[0]->previous, 'key'), 'legacy posted editions count as earlier history too');
         $this->assertEquals($cases[0], EvalCase::fromArray($cases[0]->toArray()));
     }
+
+    public function testSelfJustifyingBoilerplateSummarySectionsAndMissingDetailSpeculationArePenalized(): void
+    {
+        $grader = new Grader();
+        $case = $this->case();
+
+        $raw = Draft::fromMarkdown(<<<'MD'
+            # Kerosene lamps light Civ13's towns
+            Civ13's 19th-century towns can now be lit with kerosene and gas lamps.
+
+            ## Lighting
+            The Factories research unlocks kerosene wall and table lamps and gas street lamps. This change improves the overall player experience.
+
+            ## UI rebuild
+            NanoUI compares an MD5 hash of the last update first. While no specific details were provided, this likely includes extra fixes.
+
+            ## Summary of Key Themes
+            The recent updates reflect a commitment to quality. These changes collectively contribute to a more cohesive and engaging ecosystem for both players and developers.
+            MD);
+        $final = $raw->withoutReferences()->withoutRepeats()->withoutBoilerplate();
+
+        $padding = $grader->grade($case, $raw, $final, null, 1200)['checks']['padding'];
+        $this->assertSame(0.0, $padding['score']);
+        $this->assertStringContainsString('self-justifying filler', $padding['detail']);
+        $this->assertStringContainsString('summary section', $padding['detail']);
+        $this->assertStringContainsString('speculation', $padding['detail']);
+    }
 }

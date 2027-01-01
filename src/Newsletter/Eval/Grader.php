@@ -19,13 +19,14 @@ use Newsletter\Draft;
  * Scores a written edition with checks a program can make: the newsletter's
  * known failures (repeated information, pull request numbers, claims of a
  * release nothing recorded, open work written up as done, numbers the sources
- * do not have, wording copied from earlier editions, padding) and whether it
- * covers the projects that had news.
+ * do not have, wording copied from earlier editions, self-justifying padding)
+ * and whether it covers the projects that had news.
  *
  * Each check scores 0 to 1; the edition's score is their weighted mean, 0 when
- * the model could not write it at all. Repetition and references are scored on
- * the model's own draft (`$raw`), before the cleanup takes them out, so the
- * cleanup does not hide them; the rest on what readers would see (`$final`).
+ * the model could not write it at all. Repetition, references, and boilerplate
+ * padding are checked on the model's own draft (`$raw`), before deterministic
+ * cleanup strips them, so cleanup does not hide prompt regressions; the rest
+ * are checked on what readers would see (`$final`).
  *
  * @since 1.0.0
  */
@@ -54,8 +55,14 @@ final class Grader
     /** Openings and hype the prompts forbid. */
     private const GENERIC = '/\b(?:busy (?:day|week)|productive (?:day|week|\w+day)|massive (?:day|update)|seamless(?:ly)?|robust|game[- ]chang(?:er|ing)|exciting times|stay tuned)\b/i';
 
-    /** Guesses about motives, feelings or popularity, which the sources never state. */
-    private const SPECULATION = '/\b(?:(?:this|which|that) (?:activity |change )?(?:suggests|shows|highlights|indicates) that|remains? (?:active|popular)|continues? to (?:engage|enjoy)|finding enjoyment|players (?:love|enjoy))\b/i';
+    /** Self-reinforcing, self-justifying, or promotional filler sentences and recap headings. */
+    private const SELF_JUSTIFYING = '/\b(?:collectively contribute(?:s)? to|engaging ecosystem|(?:reflects?|demonstrates?|underscores?|testament to) (?:a |an |our |their |the )?(?:ongoing |continued )?(?:commitment|dedication) to|(?:improves?|improving|enhances?|enhancing) the overall (?:user|player|gameplay|developer) experience|adds? a (?:new )?layer of (?:depth|immersion|realism)|players and developers alike|visually satisfying|thank you for being part of this journey)\b/i';
+
+    /** Trailing recap section headings the format forbids. */
+    private const SUMMARY_HEADING = '/^(?:summary(?:\s+of\s+[\w\s-]+)?|key\s+themes|conclusion|in\s+summary|closing\s+thoughts|final\s+thoughts|wrap[- ]?up|takeaways)$/i';
+
+    /** Guesses about motives, feelings, popularity, or unstated details, which the sources never state. */
+    private const SPECULATION = '/\b(?:(?:this|which|that) (?:activity |change )?(?:suggests|shows|highlights|indicates) that|remains? (?:active|popular)|continues? to (?:engage|enjoy)|finding enjoyment|players (?:love|enjoy)|while (?:no |the )?(?:specific |exact )?(?:details|changes) (?:were|are) (?:not )?(?:provided|detailed|given|available)|(?:this|which) likely (?:includes|involves|addresses|reflects)|expected to improve the overall)\b/i';
 
     /**
      * A sentence that only reports a change's status ("The update is live and ready
@@ -93,7 +100,7 @@ final class Grader
             'coverage' => self::coverage($final, $case),
             'references' => self::references($raw),
             'previous_reuse' => self::previousReuse($final, $case),
-            'padding' => self::padding($final, $words, $evidence),
+            'padding' => self::padding($raw, $final, $words, $evidence),
             'headline' => self::headline($final),
         ];
         $total = 0.0;
@@ -345,19 +352,31 @@ final class Grader
     }
 
     /**
-     * Forbidden openings and hype, and length well past the target or past what
-     * the sources can support (a light day stretched towards the target).
+     * Forbidden openings, hype, self-justifying filler, recap summary sections,
+     * speculation, and length well past the target or past what the sources can support.
      */
-    private static function padding(Draft $final, int $words, string $evidence): array
+    private static function padding(Draft $raw, Draft $final, int $words, string $evidence): array
     {
-        $count = str_word_count(strip_tags($final->toMarkdown()));
+        $rawMarkdown = $raw->toMarkdown();
+        $finalMarkdown = $final->toMarkdown();
+        $combined = $rawMarkdown . "\n" . $finalMarkdown;
+        $count = str_word_count(strip_tags($finalMarkdown));
         $supported = max(250, (int) (2.5 * str_word_count($evidence)));
-        preg_match_all(self::GENERIC, $final->toMarkdown(), $m);
         $problems = [];
-        if ($m[0] !== []) {
+
+        if (preg_match_all(self::GENERIC, $combined, $m) > 0) {
             $problems[] = 'generic or hype: ' . implode(', ', array_unique($m[0]));
         }
-        if (preg_match_all(self::SPECULATION, $final->toMarkdown(), $s) > 0) {
+        if (preg_match_all(self::SELF_JUSTIFYING, $combined, $j) > 0) {
+            $problems[] = 'self-justifying filler: ' . implode(', ', array_unique($j[0]));
+        }
+        foreach (array_merge($raw->sections, $final->sections) as $section) {
+            if (preg_match(self::SUMMARY_HEADING, trim($section['title']))) {
+                $problems[] = 'summary section: ' . $section['title'];
+                break;
+            }
+        }
+        if (preg_match_all(self::SPECULATION, $combined, $s) > 0) {
             $problems[] = 'speculation: ' . implode(', ', array_unique($s[0]));
         }
         if ($count > 1.2 * $words) {

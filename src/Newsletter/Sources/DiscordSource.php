@@ -98,16 +98,16 @@ final class DiscordSource implements Source
             switch ($e['type'] ?? '') {
                 case 'message':
                     $sent++;
-                    $where = "{$guild} #" . ($e['channel'] ?? '?');
+                    $where = self::cleanField("{$guild} #" . ($e['channel'] ?? '?'));
                     $perChannel[$where] = ($perChannel[$where] ?? 0) + 1;
-                    $text = trim((string) ($e['text'] ?? ''));
+                    $text = self::cleanField((string) ($e['text'] ?? ''));
                     if ($text !== '' && count($snippets) < self::MAX_SNIPPETS) {
                         $snippets[] = "[{$where}] said: \"{$text}\"" . (! empty($e['attachments']) ? " (+{$e['attachments']} attachment(s))" : '');
                     }
                     break;
 
                 case 'thread':
-                    $highlights[] = "[{$guild} #" . ($e['channel'] ?? '?') . '] started thread "' . ($e['name'] ?? '') . '"';
+                    $highlights[] = '[' . self::cleanField("{$guild} #" . ($e['channel'] ?? '?')) . '] started thread "' . self::cleanField((string) ($e['name'] ?? '')) . '"';
                     break;
 
                 case 'voice':
@@ -160,5 +160,10 @@ final class DiscordSource implements Source
         ]);
 
         return new SourceReport('discord', 'Discord activity (servers I manage)', $highlights, $stats, $errors);
+    }
+
+    private static function cleanField(string $value): string
+    {
+        return trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $value));
     }
 }

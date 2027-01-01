@@ -230,4 +230,50 @@ final class DraftTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         Draft::fromMarkdown('# Just a title');
     }
+
+    public function testParsesFencedMarkdownMultilineSignoffCommitReferencesAndBoilerplate(): void
+    {
+        $reply = <<<'MD'
+            Here is your factual newsletter draft:
+
+            ```markdown
+            # Unpowered ships halt in Civ13
+            Unpowered ships no longer creep forward at a fallback speed (commit 9411699).
+
+            ## Civ13 naval propulsion
+            Ships now require a fuelled bolted engine, deployed sails, or manned oars before moving, and stay stationary when unpowered. Players who operate naval units will also benefit from these improvements.
+
+            ## Civ13 UI bundle
+            The `civ13-tgui.js` bundle was rebuilt. While the exact changes are not detailed, the update is expected to improve the overall user experience.
+
+            ## Summary of Key Themes
+            The recent updates reflect a commitment to enhancing player experience. These changes collectively contribute to a more robust and engaging ecosystem for both players and developers.
+
+            —
+            The Valithor team
+            ```
+
+            Let me know if you want another pass!
+            MD;
+
+        $parsed = Draft::fromLlmText($reply);
+        $this->assertSame('Unpowered ships halt in Civ13', $parsed->headline);
+        $this->assertSame('The Valithor team', $parsed->signoff);
+        $this->assertStringNotContainsString('Let me know', $parsed->toMarkdown());
+
+        $clean = $parsed->withoutReferences()->withoutRepeats()->withoutBoilerplate();
+        $this->assertSame('Unpowered ships no longer creep forward at a fallback speed.', $clean->intro);
+        $this->assertCount(2, $clean->sections, 'Summary of Key Themes section is dropped');
+        $this->assertSame(
+            'Ships now require a fuelled bolted engine, deployed sails, or manned oars before moving, and stay stationary when unpowered.',
+            $clean->sections[0]['body'],
+        );
+        $this->assertSame('The `civ13-tgui.js` bundle was rebuilt.', $clean->sections[1]['body']);
+        $this->assertSame('', $clean->signoff);
+
+        // Hex-letter English words without digits must never be mistaken for commit hashes.
+        $hexWord = new Draft('Facade repair', 'A commit defaced the stone facade.', [], 'See you tomorrow!');
+        $this->assertSame('A commit defaced the stone facade.', $hexWord->withoutReferences()->intro);
+        $this->assertSame('See you tomorrow!', $hexWord->withoutBoilerplate()->signoff);
+    }
 }

@@ -106,23 +106,30 @@ final class SteamSource implements Source
         return $end->then(function (array $endGames) use ($window, $endSnapshot, $now): PromiseInterface {
             $notes = [];
             $base = $this->snapshots->atOrBefore($window->start);
+            $partialStart = false;
             if ($base === null && ($base = $this->snapshots->firstBetween($window->start, $window->end)) !== null) {
+                $partialStart = true;
                 $notes[] = 'playtime only counted since ' . new \DateTimeImmutable($base['at'])->setTimezone($window->end->getTimezone())->format('H:i') . ' (first snapshot)';
             }
 
-            if ($base !== null && new \DateTimeImmutable($base['at']) != $window->start) {
-                $notes[] = 'Playtime is an approximate snapshot difference; its baseline is ' . $base['at'] . ', not the exact window start.';
-            }
-            $endAt = $endSnapshot['at'] ?? $now->format(DATE_ATOM);
-            if (new \DateTimeImmutable($endAt) != $window->end) {
-                $notes[] = 'Playtime is an approximate snapshot difference; its endpoint is ' . $endAt . ', not the exact window end.';
-            }
-            if ($base !== null && array_diff_key($endGames, $base['games']) !== []) {
-                $notes[] = 'Games without a per-game baseline are excluded from period playtime; lifetime totals are not new activity.';
-            }
             $played = $base ? self::deltas($base['games'], $endGames) : [];
             if ($base === null) {
                 $notes[] = 'no earlier playtime snapshot yet; daily playtime starts being tracked from today';
+            } else {
+                if (($played !== [] || $partialStart) && new \DateTimeImmutable($base['at']) != $window->start) {
+                    $notes[] = 'Playtime is an approximate snapshot difference; its baseline is ' . $base['at'] . ', not the exact window start.';
+                }
+                $endAt = $endSnapshot['at'] ?? $now->format(DATE_ATOM);
+                if ($played !== [] && new \DateTimeImmutable($endAt) != $window->end) {
+                    $notes[] = 'Playtime is an approximate snapshot difference; its endpoint is ' . $endAt . ', not the exact window end.';
+                }
+                $untrackedWithPlaytime = array_filter(
+                    array_diff_key($endGames, $base['games']),
+                    static fn(array $game): bool => ((int) ($game[0] ?? 0)) > 0,
+                );
+                if ($untrackedWithPlaytime !== []) {
+                    $notes[] = 'Games without a per-game baseline are excluded from period playtime; lifetime totals are not new activity.';
+                }
             }
 
             return $this->achievements($window, array_map('strval', array_slice(array_keys($played), 0, self::ACHIEVEMENT_GAMES)), $endGames)

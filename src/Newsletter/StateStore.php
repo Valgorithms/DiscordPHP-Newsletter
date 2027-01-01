@@ -144,11 +144,14 @@ final class StateStore
     public function pruneEditions(int $days = 30): void
     {
         $cutoff = date(DATE_ATOM, time() - $days * 86400);
+        $current = (array) $this->get('editions', []);
         $editions = array_filter(
-            (array) $this->get('editions', []),
+            $current,
             static fn($e) => is_array($e) && ($e['created_at'] ?? '') >= $cutoff,
         );
-        $this->set('editions', $editions);
+        if (count($editions) !== count($current)) {
+            $this->set('editions', $editions);
+        }
     }
 
     // --- published editions -------------------------------------------------------
@@ -168,12 +171,13 @@ final class StateStore
         ));
         $published[] = self::publishedEntry($edition);
         usort($published, self::newestFirst(...));
-        $this->set('published', array_slice($published, 0, self::PUBLISHED_KEPT));
+        $this->data['published'] = array_slice($published, 0, self::PUBLISHED_KEPT);
         if (isset($edition['window']['end'])) {
             $end = new \DateTimeImmutable($edition['window']['end']);
             $last = $this->publishedWindowEnd();
-            $this->set('published_window_end', ($last !== null && $last > $end ? $last : $end)->format(DATE_ATOM));
+            $this->data['published_window_end'] = ($last !== null && $last > $end ? $last : $end)->format(DATE_ATOM);
         }
+        $this->save();
     }
 
     /**
@@ -304,10 +308,22 @@ final class StateStore
 
             throw new \RuntimeException("Could not write temporary state file: {$tmp}");
         }
-        if (! @rename($tmp, $this->path)) {
+        if (! self::replaceFile($tmp, $this->path)) {
             @unlink($tmp);
 
             throw new \RuntimeException("Could not replace state file: {$this->path}");
         }
+    }
+
+    private static function replaceFile(string $tmp, string $target): bool
+    {
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            if (@rename($tmp, $target)) {
+                return true;
+            }
+            usleep(15_000);
+        }
+
+        return false;
     }
 }
